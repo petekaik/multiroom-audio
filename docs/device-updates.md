@@ -132,9 +132,10 @@ To stop only the schedule without removing the repository:
 sudo systemctl disable --now multiroom-update-check.timer
 ```
 
-A pending flag already on disk is still honoured by the apply unit. Remove it
-with `sudo rm /boot/firmware/multiroom-update-pending` if you are disabling
-mid-update.
+A pending flag already on disk still starts the apply unit at boot. With
+`UPDATE_CHANNEL=off` that run only drops the flag and puts the overlay back;
+remove it yourself with `sudo rm /boot/firmware/multiroom-update-pending` if
+you are disabling mid-update.
 
 ## What is not covered
 
