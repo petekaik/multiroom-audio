@@ -34,5 +34,11 @@ if [ -f "$here/postinst/$pkg" ]; then
   install -m 755 "$here/postinst/$pkg" "$work/pkg/DEBIAN/postinst"
 fi
 
+# Any /etc file installed by the upstream build is a conffile, so an upgrade
+# does not silently replace it.
+if [ -d "$work/pkg/etc" ]; then
+  (cd "$work/pkg" && find etc -type f | sed 's|^|/|') > "$work/pkg/DEBIAN/conffiles"
+fi
+
 dpkg-deb --build --root-owner-group "$work/pkg" \
   "$out/multiroom-${pkg}_${ver}_armhf.deb"
