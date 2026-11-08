@@ -1,0 +1,224 @@
+name: watch-upstream
+
+# Daily upstream watch: bump pins and audit the pinned librespot.
+# Additional Monday trigger: refresh the Raspbian rootfs used by build-debs.
+# Only the repository GITHUB_TOKEN is used.
+
+on:
+  schedule:
+    # Daily, off-peak, not minute 0.
+    - cron: '17 4 * * *'
+    # Monday: the ISO-week cache key in build-debs changes, forcing a rootfs rebuild.
+    - cron: '43 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: watch-upstream
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 4 * * *'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Look for newer stable upstream releases
+        id: bump
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          bash scripts/bump-pins.sh | tee bump.txt
+          code=${PIPESTATUS[0]}
+          set -e
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          case "$code" in
+            0) echo 'pins are current' ;;
+            10) echo 'pins changed' ;;
+            *)
+              echo "bump-pins.sh failed with exit $code" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Commit, push and open or update the PR
+        if: steps.bump.outputs.code == '10'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base='${{ github.event.repository.default_branch }}'
+          branch="bump/upstream-$(date -u +%F)"
+          pr_num=''
+
+          # Reuse an open bump PR instead of opening a second one.
+          existing=$(gh pr list --state open --json number,headRefName \
+            --jq '.[] | "\(.number) \(.headRefName)"' |
+            awk '$2 ~ /^bump\/upstream-/ && !found {print; found=1}')
+          if [ -n "$existing" ]; then
+            pr_num=${existing%% *}
+            branch=${existing#* }
+          fi
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -B "$branch"
+          git add scripts/setup.sh config/endpoint.env.example
+          git commit -m 'pins: bump upstream stable releases' -m "$(cat bump.txt)"
+          git push --force origin "$branch"
+
+          {
+            echo 'Upstream stable release bumps:'
+            echo
+            echo '| Component | Old | New | Release notes |'
+            echo '|---|---|---|---|'
+            while read -r name old arrow new; do
+              [ "$arrow" = '->' ] || continue
+              case "$name" in
+                librespot) url="https://github.com/librespot-org/librespot/releases/tag/v$new" ;;
+                nqptp) url="https://github.com/mikebrady/nqptp/releases/tag/$new" ;;
+                shairport-sync) url="https://github.com/mikebrady/shairport-sync/releases/tag/$new" ;;
+                *) continue ;;
+              esac
+              printf '| %s | %s | %s | %s |\n' "$name" "$old" "$new" "$url"
+            done < bump.txt
+            echo
+            echo 'The build workflow was started for this branch. A bump is a proposal: run the canary endpoint through `docs/updates.md` before merging.'
+          } > pr-body.md
+
+          title="pins: upstream stable releases $(date -u +%F)"
+          if [ -n "$pr_num" ]; then
+            gh pr edit "$pr_num" --title "$title" --body-file pr-body.md
+          else
+            gh pr create --base "$base" --head "$branch" --title "$title" --body-file pr-body.md
+          fi
+
+          gh workflow run build-debs.yml --ref "$branch"
+
+  advisories:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 4 * * *'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the pinned librespot version
+        id: version
+        run: echo "value=$(bash packaging/pins.sh librespot-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out librespot at the pinned tag
+        run: |
+          git clone --depth 1 --branch "v${{ steps.version.outputs.value }}" \
+            https://github.com/librespot-org/librespot librespot-src
+
+      - name: Cache cargo-audit
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin
+          key: cargo-audit-${{ runner.os }}-v1
+
+      - name: Install cargo-audit
+        run: |
+          if ! command -v cargo-audit >/dev/null 2>&1; then
+            cargo install cargo-audit --locked
+          fi
+          cargo audit --version
+
+      # Report only. This never runs `cargo update` or edits Cargo.lock.
+      - name: Run cargo audit
+        id: audit
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          ( cd librespot-src && cargo audit --json ) > audit.json || true
+          python3 - <<'PY'
+          import json
+          import os
+
+          with open("audit.json", encoding="utf-8") as f:
+              data = json.load(f)
+          vulns = data.get("vulnerabilities") or {}
+          count = int(vulns.get("count") or 0)
+          with open("audit-count", "w", encoding="utf-8") as f:
+              f.write(str(count))
+          if count == 0:
+              raise SystemExit(0)
+
+          version = os.environ["VERSION"]
+          rows = []
+          for item in vulns.get("list") or []:
+              adv = item.get("advisory") or {}
+              pkg = item.get("package") or {}
+              title = (adv.get("title") or "").replace("|", "\\|")
+              rows.append(
+                  "| {id} | {name} {ver} | {title} | {url} |".format(
+                      id=adv.get("id", "?"),
+                      name=pkg.get("name", "?"),
+                      ver=pkg.get("version", "?"),
+                      title=title,
+                      url=adv.get("url", ""),
+                  )
+              )
+          body = [
+              f"`cargo audit` reported {count} vulnerability finding(s) for librespot {version} "
+              f"(pinned tag `v{version}`).",
+              "",
+              "| Advisory | Package | Title | Details |",
+              "|---|---|---|---|",
+              *rows,
+              "",
+              "This issue is updated in place on each run; it is not closed automatically.",
+              "No lock file is changed by this workflow.",
+          ]
+          with open("issue-body.md", "w", encoding="utf-8") as f:
+              f.write("\n".join(body) + "\n")
+          PY
+          count=$(cat audit-count)
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          if [ "$count" != 0 ]; then
+            echo "cargo audit found $count vulnerability(ies)" >&2
+          fi
+
+      - name: Open or update the security issue
+        if: steps.audit.outputs.count != '0' && steps.audit.outputs.count != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          title="librespot $VERSION: cargo audit findings"
+          gh label create security --color B60205 \
+            --description 'Security findings from CI' 2>/dev/null || true
+          num=$(gh issue list --state open --limit 100 --search 'cargo audit findings in:title' \
+            --json number,title \
+            --jq '.[] | "\(.number)\t\(.title)"' |
+            awk -F '\t' -v t="$title" '$2 == t {print $1}' | sed -n '1p')
+          if [ -n "$num" ]; then
+            gh issue edit "$num" --body-file issue-body.md
+          else
+            gh issue create --title "$title" --label security --body-file issue-body.md
+          fi
+
+  rootfs-freshness:
+    # The build-debs cache key includes the ISO year-week, so this weekly build
+    # rebuilds the rootfs with current Raspbian security updates.
+    if: github.event.schedule == '43 3 * * 1'
+    runs-on: ubuntu-24.04
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Start a weekly build with a fresh rootfs cache week
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run build-debs.yml --ref '${{ github.event.repository.default_branch }}'
