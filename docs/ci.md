@@ -35,11 +35,60 @@ test also asserts `readelf -A` reports `Tag_CPU_arch: v6`.
   `shairport-sync -V` (must contain `AirPlay2`), `nqptp --version` when the
   binary supports it, and the ARMv6 check.
 - **librespot** — cross-compiles librespot for
-  `arm-unknown-linux-gnueabihf` using the Raspbian rootfs as sysroot, then runs
-  it under QEMU. Marked `continue-on-error: true`: a Rust cross-build failure
-  must not block the C packages.
+  `arm-unknown-linux-gnueabihf`. Rust runs on the host; C and the final link
+  run through the Raspbian chroot's native gcc (see below). The binary must
+  pass the ARMv6 check and run under QEMU. Marked `continue-on-error: true`: a
+  Rust cross-build failure must not block the C packages.
 - **release** — on a `v*` tag, attaches every built `.deb` to the GitHub
   Release.
+
+## librespot: keeping the binary genuinely ARMv6
+
+The first CI run cross-compiled with Ubuntu's `arm-linux-gnueabihf-gcc`, with
+`--sysroot` pointing at the Raspbian rootfs. It built and linked, but
+`readelf -A` reported `Tag_CPU_arch: v7`, `Tag_THUMB_ISA_use: Thumb-2` and
+`Tag_FP_arch: VFPv3` instead of v6/VFPv2. The ELF attribute is the **maximum
+over every linked input**, so one ARMv7 object is enough. ring's C objects
+were compiled with `-march=armv6`; the v7 input came from the cross toolchain
+itself. `--sysroot` changes where headers and libraries are searched, but GCC
+still supplies its own `crtbeginS.o`, `crtendS.o` and `libgcc.a`, built for
+armv7-a with Thumb-2, because the Raspbian GCC version directory does not
+match. Those objects, not the project code, raised the attribute.
+
+The build now uses the **Raspbian chroot's own gcc** as compiler and linker
+driver:
+
+- `CC_arm_unknown_linux_gnueabihf`, `CXX_...` and
+  `CARGO_TARGET_ARM_UNKNOWN_LINUX_GNUEABIHF_LINKER` point at small wrapper
+  scripts. Each wrapper rewrites host paths under the rootfs to their chroot
+  equivalents and executes `/usr/bin/gcc` (or `g++`) through
+  `packaging/with-chroot.sh`, i.e. under `QEMU_CPU=arm1176`. Every crt object,
+  `libgcc.a`, `libc_nonshared.a` and libc is therefore the Raspbian ARMv6 one.
+- Rust still compiles on the host, using rustup's prebuilt
+  `arm-unknown-linux-gnueabihf` std, which is ARMv6. The build tree lives under
+  `rootfs/build/` so the chroot can see it; `~/.rustup` and `~/.cargo` are
+  bind-mounted into the rootfs at the same paths because rustc passes the std
+  rlib paths straight to the linker.
+- `PKG_CONFIG_SYSROOT_DIR` is deliberately unset: with a native chroot gcc the
+  `-I`/`-L` flags from the Raspbian `.pc` files must stay chroot-absolute
+  (`/usr/include`, `/usr/lib/arm-linux-gnueabihf`). `PKG_CONFIG_LIBDIR` still
+  restricts pkg-config to the rootfs.
+
+The `audio` job already compiles nqptp and shairport-sync with this same
+native chroot gcc and its `readelf -A` check passes as v6, which confirms the
+rootfs's crt objects and `libgcc.a` are ARMv6. The librespot change reuses that
+known-good path instead of the host cross linker driver.
+
+`Verify ARMv6` accepts only `Tag_CPU_arch: v6`, `v6K` or `v6KZ`, prints the full
+`readelf -A` output, and otherwise fails with an explicit "would crash with
+SIGILL on the Pi Zero W" message. A diagnostic step runs on failure
+(`if: failure()`, `continue-on-error: true`): it reads the binary, extracts
+every `.rlib` from the target `deps` directory and the Rust std lib directory,
+extracts `libgcc.a`, and lists the `.o` members whose `Tag_CPU_arch` is not
+v6/v6K/v6KZ (first 40). It also reads the chroot gcc's `crt1.o`, `crti.o`,
+`crtn.o`, `crtbeginS.o` and `crtendS.o` via `gcc -print-file-name=...`. The
+smoke test still runs `librespot --version` inside the chroot under
+`QEMU_CPU=arm1176`.
 
 Runtime `Depends:` are computed inside the chroot with `ldd` + `dpkg -S`
 (`packaging/runtime-deps.sh`). Unit files come from the `make install` done by
@@ -122,9 +171,12 @@ install.
 
 ## Known risks
 
-- **The workflow has not run yet.** This is a spike; treat the first run as a
-  debugging session. The most likely failures are the Raspbian keyring URL,
-  `debootstrap` flags and the librespot cross-build.
+- **The current librespot fix is untested.** The first run built the C
+  packages but the cross-compiled librespot reported `Tag_CPU_arch: v7`; the
+  chroot-native-gcc approach above is the fix, written from that evidence but
+  not yet exercised in CI. Treat the next run as a debugging session; the new
+  diagnostic step dumps the offending inputs if the attribute is still wrong.
+  The C packages are unaffected.
 - **Keyring drift.** `make-rootfs.sh` looks for `raspbian-archive-keyring` in
   the pool listings, falling back to a known filename. If both miss, it warns
   and disables GPG verification for the rootfs; fix the URL rather than living
@@ -132,15 +184,17 @@ install.
 - **Cache size.** The rootfs tarball is several hundred MB and lives in the
   Actions cache (10 GB per repository). Delete old entries if the cache
   evicts.
-- **ring / ARMv6.** ring's assembly is the historical failure point for Zero
-  W builds. The workflow passes `-march=armv6 -mfpu=vfp -mfloat-abi=hard` to
-  every C build through a compiler wrapper and uses Rust's ARMv6 target. If the
-  QEMU smoke test crashes, patch ring in the build and document it in the
-  workflow. `librespot` is allowed to fail for this reason.
-- **Cross sysroot.** The Rust build links against the Raspbian rootfs, not the
-  runner's libraries. `PKG_CONFIG_LIBDIR` (not `PKG_CONFIG_PATH`) is used so a
-  host `libasound` cannot leak in. Cross-compiling a Rust program this way is
-  less battle-tested than the C builds.
+- **librespot / ARMv6.** The v7 result in the first run came from the Ubuntu
+  cross toolchain's crt/libgcc objects, not from ring; the build now drives the
+  Raspbian chroot's gcc. If the binary is still not v6, the diagnostic step
+  names the offending rlib member or toolchain object. If the QEMU smoke test
+  dies with SIGILL while the attribute reads v6, patch ring's ARM assembly and
+  document it here.
+- **Cross sysroot.** The Rust build now compiles C and links with the Raspbian
+  rootfs's own compiler, not the runner's. `PKG_CONFIG_LIBDIR` (not
+  `PKG_CONFIG_PATH`) restricts pkg-config to the rootfs, and
+  `PKG_CONFIG_SYSROOT_DIR` is unset so its flags are valid inside the chroot.
+  This approach has not been exercised on CI yet (see below).
 - **No versioned `Depends:`.** `ldd` + `dpkg -S` yields package names only. An
   apt upgrade that changes a soname can still break an installed deb; the
   health checks in `docs/updates.md` §3 catch that.
