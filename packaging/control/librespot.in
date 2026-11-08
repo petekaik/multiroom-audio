@@ -1,0 +1,12 @@
+Package: multiroom-librespot
+Version: @VERSION@
+Architecture: armhf
+Maintainer: multiroom-audio <noreply@example.invalid>
+Depends: @DEPENDS@
+Section: sound
+Priority: optional
+Homepage: https://github.com/librespot-org/librespot
+Description: Spotify Connect receiver for the multiroom-audio endpoint
+ Built from upstream librespot @VERSION@ for Raspberry Pi OS trixie ARMv6
+ with the rustls, ALSA and Avahi features used by scripts/setup.sh, and
+ installed under /usr/local. Enables no units.

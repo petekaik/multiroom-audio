@@ -1,0 +1,13 @@
+Package: multiroom-nqptp
+Version: @VERSION@
+Architecture: armhf
+Maintainer: multiroom-audio <noreply@example.invalid>
+Depends: @DEPENDS@
+Conflicts: nqptp
+Replaces: nqptp
+Section: sound
+Priority: optional
+Homepage: https://github.com/mikebrady/nqptp
+Description: AirPlay 2 timing daemon for the multiroom-audio endpoint
+ Built from upstream nqptp @VERSION@ for Raspberry Pi OS trixie ARMv6 and
+ installed under /usr/local, matching scripts/setup.sh. Enables no units.

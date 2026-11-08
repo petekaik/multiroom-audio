@@ -1,0 +1,30 @@
+# Packages installed into the Raspbian trixie armhf build rootfs.
+# Mirrors `deps()` in scripts/setup.sh plus what packaging needs.
+build-essential
+git
+ca-certificates
+autoconf
+automake
+libtool
+pkg-config
+xxd
+dpkg-dev
+fakeroot
+libpopt-dev
+libconfig-dev
+libasound2-dev
+libavahi-client-dev
+libssl-dev
+libsoxr-dev
+libplist-dev
+libplist-utils
+libsodium-dev
+libgcrypt20-dev
+libavutil-dev
+libavcodec-dev
+libavformat-dev
+uuid-dev
+systemd-dev
+libglib2.0-dev
+libmosquitto-dev
+libpulse-dev

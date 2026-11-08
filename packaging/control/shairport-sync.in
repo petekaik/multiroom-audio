@@ -1,0 +1,14 @@
+Package: multiroom-shairport-sync
+Version: @VERSION@
+Architecture: armhf
+Maintainer: multiroom-audio <noreply@example.invalid>
+Depends: @DEPENDS@
+Conflicts: shairport-sync
+Replaces: shairport-sync
+Section: sound
+Priority: optional
+Homepage: https://github.com/mikebrady/shairport-sync
+Description: AirPlay 2 receiver for the multiroom-audio endpoint
+ Built from upstream shairport-sync @VERSION@ for Raspberry Pi OS trixie
+ ARMv6 and installed under /usr/local, matching scripts/setup.sh. The
+ postinst creates the shairport-sync system user but enables no units.

@@ -1,0 +1,15 @@
+#!/bin/sh
+# `make install` creates this user on the build host, but a DESTDIR package
+# does not carry users to the target, so do the same here. Nothing is enabled.
+set -e
+
+getent group shairport-sync >/dev/null 2>&1 || groupadd --system shairport-sync
+getent passwd shairport-sync >/dev/null 2>&1 ||
+  useradd --system --gid shairport-sync --home-dir /var/run/shairport-sync \
+    --shell /usr/sbin/nologin --comment "Shairport Sync" shairport-sync
+
+# ALSA access: the upstream unit runs as shairport-sync.
+getent group audio >/dev/null 2>&1 && usermod -a -G audio shairport-sync || true
+
+systemctl daemon-reload >/dev/null 2>&1 || true
+exit 0

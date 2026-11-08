@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+
+# Make systemd aware of the unit. Do not enable or start it.
+systemctl daemon-reload >/dev/null 2>&1 || true
+exit 0
