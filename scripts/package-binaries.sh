@@ -32,7 +32,8 @@ pin() { bash "$here/packaging/pins.sh" "$1"; }
 librespot_ver=$(/usr/local/bin/librespot --version 2>/dev/null | awk 'NR==1{print $2}')
 [ -n "$librespot_ver" ] || librespot_ver=$(pin librespot-version)
 
-shairport_ver=$(/usr/local/bin/shairport-sync -V 2>/dev/null | sed 's/-.*//' | awk 'NR==1{print $1}')
+shairport_ver=$(/usr/local/bin/shairport-sync -V 2>&1 |
+  grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)
 [ -n "$shairport_ver" ] || shairport_ver=$(pin shairport-ref)
 
 nqptp_ver=$(timeout 5 /usr/local/bin/nqptp --version 2>/dev/null | awk 'NR==1{print $NF}') || true

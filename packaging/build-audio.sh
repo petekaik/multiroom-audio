@@ -64,7 +64,7 @@ bash "$root/packaging/make-deb.sh" shairport-sync "$shairport_ref" \
 echo "== smoke test"
 dpkg -i "$out"/multiroom-nqptp_*.deb "$out"/multiroom-shairport-sync_*.deb
 
-shairport_version=$(shairport-sync -V)
+shairport_version=$(shairport-sync -V 2>&1)
 echo "shairport-sync -V: $shairport_version"
 printf '%s\n' "$shairport_version" | grep -q 'AirPlay2' ||
   { echo "smoke: shairport-sync is not AirPlay 2" >&2; exit 1; }
