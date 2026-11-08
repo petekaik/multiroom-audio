@@ -1,0 +1,437 @@
+#!/bin/bash
+# Device-side update agent. Installed as /usr/local/bin/multiroom-update.
+#
+#   multiroom-update check [--force]   decide whether updates are pending and,
+#                                      if so, reboot into a writable
+#                                      maintenance boot (or apply directly when
+#                                      the root is already writable)
+#   multiroom-update apply             run at boot by multiroom-update.service,
+#                                      only when a pending flag exists and the
+#                                      root is not an overlay
+#
+# The runtime root is read-only (overlayroot, tmpfs upper), so apt changes only
+# survive in a maintenance boot with the overlay switched off. /boot/firmware
+# (FAT) is persistent and holds the pending/failed/log state.
+#
+# Configuration is sourced from /etc/multiroom/update.env, rendered by setup.sh
+# from config/endpoint.env. Override the path with MULTIROOM_UPDATE_ENV (useful
+# for a dry run off-device).
+set -euo pipefail
+
+PROG=multiroom-update
+PENDING=/boot/firmware/multiroom-update-pending
+FAILED=/boot/firmware/multiroom-update-failed
+LOG=/boot/firmware/multiroom-update.log
+LOCK=/run/lock/multiroom-update.lock
+BACKUP_ROOT=/var/backups/multiroom
+SERVICES=(nqptp shairport-sync librespot)
+PACKAGES=(multiroom-librespot multiroom-shairport-sync multiroom-nqptp)
+
+usage() {
+  cat <<EOF
+usage: $PROG check [--force] | apply
+
+  check           run by the daily timer: skip while audio is active, then
+                  schedule a maintenance boot if apt has candidates
+  check --force   ignore the audio-active check
+  apply           run at boot by multiroom-update.service
+EOF
+}
+
+log() {
+  printf '%s: %s\n' "$PROG" "$*" >&2
+  # Under systemd, stdout/stderr already reach the journal. For a manual run,
+  # also write the line with the same tag.
+  if [ -z "${JOURNAL_STREAM:-}" ] && command -v logger >/dev/null 2>&1; then
+    logger -t "$PROG" -- "$*" 2>/dev/null || true
+  fi
+}
+
+die() {
+  log "$*"
+  exit 1
+}
+
+load_config() {
+  local env=${MULTIROOM_UPDATE_ENV:-/etc/multiroom/update.env}
+  if [ -r "$env" ]; then
+    # shellcheck disable=SC1090,SC1091
+    . "$env"
+  fi
+  UPDATE_CHANNEL=${UPDATE_CHANNEL:-off}
+  AUTO_OS_UPDATES=${AUTO_OS_UPDATES:-yes}
+  case $UPDATE_CHANNEL in
+    off | stable | canary) ;;
+    *) die "invalid UPDATE_CHANNEL=$UPDATE_CHANNEL (want off, stable or canary)" ;;
+  esac
+  case $AUTO_OS_UPDATES in
+    yes | no) ;;
+    *) die "invalid AUTO_OS_UPDATES=$AUTO_OS_UPDATES (want yes or no)" ;;
+  esac
+}
+
+root_is_overlay() {
+  [ "$(findmnt -n -o FSTYPE /)" = overlay ]
+}
+
+readonly_root() { # readonly_root on|off
+  local script=${MULTIROOM_READONLY_ROOT:-/usr/local/bin/readonly-root.sh}
+  if [ ! -x "$script" ]; then
+    script=$(command -v readonly-root.sh || true)
+  fi
+  [ -n "$script" ] || die "readonly-root.sh not found"
+  "$script" "$1"
+}
+
+take_lock() {
+  [ "$(id -u)" -eq 0 ] || die "must run as root"
+  mkdir -p /run/lock
+  exec 9>"$LOCK"
+  if ! flock -n 9; then
+    log "another run holds $LOCK; exiting"
+    exit 0
+  fi
+}
+
+audio_active() {
+  grep -qs RUNNING /proc/asound/card*/pcm*p/sub*/status
+}
+
+pending_field() { # pending_field key
+  [ -f "$PENDING" ] || return 0
+  sed -n "s/^$1=//p" "$PENDING" 2>/dev/null | head -n1 || true
+}
+
+clear_stale_pending() {
+  [ -f "$PENDING" ] || return 0
+  local ts now
+  ts=$(pending_field timestamp)
+  case $ts in '' | *[!0-9]*) ts=0 ;; esac
+  now=$(date +%s)
+  if [ $((now - ts)) -gt 86400 ]; then
+    log "pending flag is older than 24 h; dropping it and re-enabling the read-only root"
+    rm -f "$PENDING"
+    readonly_root on
+    sync
+    systemctl reboot
+    exit 0
+  fi
+}
+
+pending_packages() {
+  local all
+  all=$(apt-get -s dist-upgrade 2>/dev/null | awk '$1 == "Inst" { print $2 }') || return 1
+  if [ "$AUTO_OS_UPDATES" = yes ]; then
+    printf '%s\n' "$all" | sed '/^$/d'
+  else
+    printf '%s\n' "$all" | grep -E '^multiroom-' || true
+  fi
+}
+
+# Stable identity of "this set of candidate versions": one package=candidate line
+# per pending package, sorted, hashed.
+candidate_hash() { # candidate_hash <package list on stdin>
+  local pkg ver
+  while IFS= read -r pkg; do
+    [ -n "$pkg" ] || continue
+    ver=$(apt-cache policy "$pkg" 2>/dev/null |
+      sed -n 's/^  Candidate: //p' | head -n1 || true)
+    printf '%s=%s\n' "$pkg" "$ver"
+  done | sort | sha256sum | awk '{ print $1 }'
+}
+
+failed_count() { # failed_count <hash>
+  [ -f "$FAILED" ] || { echo 0; return 0; }
+  grep -cxF -- "$1" "$FAILED" 2>/dev/null || true
+}
+
+write_pending() { # write_pending <attempt> <hash>
+  local tmp=$PENDING.tmp
+  {
+    printf 'timestamp=%s\n' "$(date +%s)"
+    printf 'attempts=%s\n' "$1"
+    printf 'hash=%s\n' "$2"
+  } >"$tmp"
+  mv -f "$tmp" "$PENDING"
+  sync
+}
+
+installed_versions() {
+  local pkg ver
+  for pkg in "${PACKAGES[@]}"; do
+    ver=$(dpkg-query -W -f='${Version}' "$pkg" 2>/dev/null || true)
+    printf '%s=%s\n' "${pkg#multiroom-}" "${ver:-not-installed}"
+  done
+}
+
+format_versions() { # format_versions <old> <new>
+  awk -F= '
+    NR == FNR { old[$1] = $2; next }
+    {
+      was = ($1 in old ? old[$1] : "?")
+      printf "%s%s %s", (n++ ? ", " : ""), $1,
+        (was == $2 ? $2 : was " -> " $2)
+    }' <(printf '%s\n' "$1") <(printf '%s\n' "$2")
+}
+
+write_summary() { # write_summary <result> <old versions> <new versions> <hash>
+  local line
+  line="$(date -u +%Y-%m-%dT%H:%M:%SZ) $1 $(format_versions "$2" "$3") hash=${4:0:12}"
+  if [ ! -e "$LOG" ]; then touch "$LOG"; fi
+  if printf '%s\n' "$line" >>"$LOG"; then
+    if [ "$(wc -l <"$LOG")" -gt 200 ]; then
+      tail -n 200 "$LOG" >"$LOG.tmp" && mv -f "$LOG.tmp" "$LOG"
+    fi
+    sync
+  else
+    log "cannot append to $LOG"
+  fi
+  log "summary: $line"
+}
+
+backup_binaries() { # backup_binaries <timestamp>
+  local dir=$BACKUP_ROOT/$1 bin
+  mkdir -p "$dir"
+  for bin in "${SERVICES[@]}"; do
+    if [ -e "/usr/local/bin/$bin" ]; then
+      cp -a "/usr/local/bin/$bin" "$dir/"
+    fi
+  done
+  log "backed up the installed binaries to $dir"
+}
+
+restore_binaries() { # restore_binaries <timestamp>
+  local dir=$BACKUP_ROOT/$1 bin
+  if [ ! -d "$dir" ]; then
+    log "no binary backup at $dir; nothing to restore"
+    return 0
+  fi
+  for bin in "${SERVICES[@]}"; do
+    if [ -e "$dir/$bin" ]; then
+      rm -f "/usr/local/bin/$bin"
+      cp -a "$dir/$bin" "/usr/local/bin/$bin"
+    fi
+  done
+  log "restored the previous binaries from $dir"
+}
+
+upgrade() {
+  local opts=(-y -o Dpkg::Options::=--force-confold)
+  if [ "$AUTO_OS_UPDATES" = yes ]; then
+    DEBIAN_FRONTEND=noninteractive apt-get "${opts[@]}" dist-upgrade
+  else
+    DEBIAN_FRONTEND=noninteractive apt-get "${opts[@]}" install --only-upgrade "${PACKAGES[@]}"
+  fi
+}
+
+health_check() {
+  local fails=0 svc out name
+  for svc in "${SERVICES[@]}"; do
+    if systemctl is-active --quiet "$svc"; then
+      log "ok: $svc active"
+    else
+      log "FAIL: $svc is not active"
+      fails=1
+    fi
+  done
+
+  out=$(shairport-sync -V 2>&1 || true)
+  if printf '%s\n' "$out" | grep -q 'AirPlay2'; then
+    log "ok: shairport-sync $(printf '%s\n' "$out" | head -n1)"
+  else
+    log "FAIL: shairport-sync -V does not mention AirPlay2"
+    fails=1
+  fi
+
+  if out=$(librespot --version 2>&1); then
+    log "ok: $out"
+  else
+    log "FAIL: librespot --version failed"
+    fails=1
+  fi
+
+  if command -v avahi-browse >/dev/null 2>&1; then
+    name=$(sed -n 's/^[[:space:]]*name[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' \
+      /etc/shairport-sync.conf 2>/dev/null | head -n1)
+    [ -n "$name" ] || name=$(hostname)
+    if timeout 15 avahi-browse -rt _airplay._tcp 2>/dev/null | grep -qF -- "$name"; then
+      log "ok: mDNS advertises $name"
+    else
+      log "FAIL: mDNS does not advertise $name"
+      fails=1
+    fi
+  else
+    log "skip: avahi-browse missing; mDNS check skipped"
+  fi
+
+  [ "$fails" -eq 0 ]
+}
+
+finish() {
+  rm -f "$PENDING"
+  sync
+  log "re-enabling the read-only root and rebooting"
+  readonly_root on
+  systemctl reboot
+}
+
+apply_main() {
+  local ts old_versions new_versions cand_hash result=ok
+  ts=$(date +%Y%m%d-%H%M%S)
+  cand_hash=$(pending_field hash)
+  [ -n "$cand_hash" ] || cand_hash=unknown
+  old_versions=$(installed_versions)
+
+  log "applying candidate set ${cand_hash:0:12} (attempt $(pending_field attempts))"
+  backup_binaries "$ts"
+
+  if ! apt-get update; then
+    log "FAIL: apt-get update failed"
+    result=failed
+  elif ! upgrade; then
+    log "FAIL: package upgrade failed"
+    result=failed
+  fi
+
+  if [ "$result" = ok ]; then
+    systemctl restart "${SERVICES[@]}" || true
+    sleep 8
+    if ! health_check; then
+      result=failed
+    fi
+  fi
+
+  if [ "$result" = failed ]; then
+    restore_binaries "$ts"
+    systemctl restart "${SERVICES[@]}" || true
+    printf '%s\n' "$cand_hash" >>"$FAILED"
+    sync
+  fi
+
+  new_versions=$(installed_versions)
+  write_summary "$result" "$old_versions" "$new_versions" "$cand_hash"
+  finish
+}
+
+cmd_check() {
+  local force=no pkgs cand_hash attempts completed pending_attempts
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      --force) force=yes ;;
+      *) die "unknown check option: $1" ;;
+    esac
+    shift
+  done
+
+  take_lock
+  clear_stale_pending
+
+  if [ "$UPDATE_CHANNEL" = off ]; then
+    log "UPDATE_CHANNEL=off; not checking"
+    exit 0
+  fi
+
+  if [ "$force" = no ] && audio_active; then
+    log "audio is playing; deferring the check to the next timer run"
+    exit 0
+  fi
+
+  apt-get update || die "apt-get update failed"
+
+  if ! pkgs=$(pending_packages); then
+    die "apt-get -s dist-upgrade failed"
+  fi
+  pkgs=$(printf '%s\n' "$pkgs" | sed '/^$/d')
+  if [ -z "$pkgs" ]; then
+    log "no updates pending"
+    exit 0
+  fi
+
+  cand_hash=$(printf '%s\n' "$pkgs" | candidate_hash)
+  completed=$(failed_count "$cand_hash")
+  if [ "$completed" -ge 3 ]; then
+    log "refusing a 4th attempt for candidate set ${cand_hash:0:12}; it failed $completed times (see $FAILED)"
+    rm -f "$PENDING"
+    exit 1
+  fi
+
+  # A pending flag that survived to a new check means that maintenance boot did
+  # not complete, so count the scheduled attempt too.
+  pending_attempts=0
+  if [ "$(pending_field hash)" = "$cand_hash" ]; then
+    pending_attempts=$(pending_field attempts)
+    case $pending_attempts in '' | *[!0-9]*) pending_attempts=0 ;; esac
+  fi
+  attempts=$completed
+  if [ "$pending_attempts" -gt "$attempts" ]; then
+    attempts=$pending_attempts
+  fi
+  attempts=$((attempts + 1))
+  if [ "$attempts" -gt 3 ]; then
+    log "refusing a 4th attempt for candidate set ${cand_hash:0:12}"
+    printf '%s\n' "$cand_hash" >>"$FAILED"
+    sync
+    rm -f "$PENDING"
+    exit 1
+  fi
+
+  log "updates pending (attempt $attempts): $(printf '%s\n' "$pkgs" | tr '\n' ' ')"
+  write_pending "$attempts" "$cand_hash"
+
+  if root_is_overlay; then
+    log "disabling the read-only root and rebooting into the maintenance boot"
+    readonly_root off
+    sync
+    systemctl reboot
+  else
+    log "root is writable; applying without a reboot"
+    apply_main
+  fi
+}
+
+cmd_apply() {
+  take_lock
+  clear_stale_pending
+
+  if [ "$UPDATE_CHANNEL" = off ]; then
+    log "UPDATE_CHANNEL=off; dropping any pending update"
+    rm -f "$PENDING"
+    if ! root_is_overlay; then
+      readonly_root on
+      sync
+      systemctl reboot
+    fi
+    exit 0
+  fi
+
+  if [ ! -f "$PENDING" ]; then
+    log "no pending update; nothing to do"
+    exit 0
+  fi
+
+  if root_is_overlay; then
+    log "root is an overlay; apply needs a writable maintenance boot (dropping the pending flag)"
+    rm -f "$PENDING"
+    exit 0
+  fi
+
+  apply_main
+}
+
+main() {
+  load_config
+  case ${1:-} in
+    check)
+      shift
+      cmd_check "$@"
+      ;;
+    apply) cmd_apply ;;
+    -h | --help) usage ;;
+    *)
+      usage >&2
+      exit 2
+      ;;
+  esac
+}
+
+main "$@"
