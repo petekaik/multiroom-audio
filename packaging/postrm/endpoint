@@ -1,0 +1,24 @@
+#!/bin/sh
+# Purge removes the files multiroom-configure rendered, including the runtime
+# config. A plain remove keeps them, and always keeps /etc/multiroom/endpoint.env.
+set -e
+
+case "${1:-}" in
+  purge)
+    rm -f /etc/asound.conf \
+      /etc/shairport-sync.conf \
+      /etc/systemd/system/librespot.service \
+      /etc/systemd/system/multiroom-update-check.timer \
+      /etc/multiroom/update.env \
+      /etc/multiroom/endpoint.env \
+      /etc/apt/sources.list.d/multiroom.sources \
+      /usr/share/keyrings/multiroom-archive.gpg
+    rmdir /etc/multiroom 2>/dev/null || true
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    ;;
+  *)
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    ;;
+esac
+
+exit 0

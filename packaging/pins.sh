@@ -4,8 +4,8 @@
 # (falling back to config/endpoint.env.example). CI and
 # scripts/package-binaries.sh call this; no version is hard-coded here.
 #
-# usage: packaging/pins.sh nqptp-ref|shairport-ref|librespot-version
-#        packaging/pins.sh deb-version nqptp|shairport-sync|librespot
+# usage: packaging/pins.sh nqptp-ref|shairport-ref|librespot-version|endpoint-version
+#        packaging/pins.sh deb-version nqptp|shairport-sync|librespot|endpoint
 #        packaging/pins.sh configure-flags nqptp|shairport-sync
 #
 # deb-version appends the CI run number, so apt always sees a higher version:
@@ -60,6 +60,10 @@ case ${1:-} in
     [ -n "$v" ] || v=$(pin LIBRESPOT_VERSION "$DIR/config/endpoint.env.example")
     value "$v" LIBRESPOT_VERSION
     ;;
+  endpoint-version)
+    v=$(sed -n '1s/[[:space:]]*$//p' "$DIR/VERSION")
+    value "$v" VERSION
+    ;;
   deb-version)
     case ${2:-} in
       nqptp) v=$(pin NQPTP_REF) ;;
@@ -68,7 +72,8 @@ case ${1:-} in
         v=$(pin LIBRESPOT_VERSION "$ENDPOINT")
         [ -n "$v" ] || v=$(pin LIBRESPOT_VERSION "$DIR/config/endpoint.env.example")
         ;;
-      *) echo "usage: $0 deb-version nqptp|shairport-sync|librespot" >&2; exit 2 ;;
+      endpoint) v=$(sed -n '1s/[[:space:]]*$//p' "$DIR/VERSION") ;;
+      *) echo "usage: $0 deb-version nqptp|shairport-sync|librespot|endpoint" >&2; exit 2 ;;
     esac
     v=$(value "$v" "upstream version for $2")
     printf '%s-%s\n' "${v#v}" "${GITHUB_RUN_NUMBER:-0local}"
@@ -80,7 +85,7 @@ case ${1:-} in
     esac
     ;;
   *)
-    echo "usage: $0 nqptp-ref|shairport-ref|librespot-version|deb-version <pkg>|configure-flags <project>" >&2
+    echo "usage: $0 nqptp-ref|shairport-ref|librespot-version|endpoint-version|deb-version <pkg>|configure-flags <project>" >&2
     exit 2
     ;;
 esac

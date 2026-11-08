@@ -1,0 +1,14 @@
+#!/bin/sh
+# Stop only the units this package owns. nqptp and shairport-sync belong to
+# their own packages; librespot.service is rendered by multiroom-configure from
+# this package's template, so it is ours too.
+set -e
+
+if [ "${1:-}" = remove ]; then
+  systemctl disable --now ready-chime.service 2>/dev/null || true
+  systemctl disable --now multiroom-update-check.timer 2>/dev/null || true
+  systemctl disable multiroom-update.service 2>/dev/null || true
+  systemctl disable --now librespot.service 2>/dev/null || true
+fi
+
+exit 0

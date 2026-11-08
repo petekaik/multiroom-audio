@@ -1,0 +1,32 @@
+#!/bin/sh
+# Create the librespot user and cache directory, install the tmpfiles rules,
+# seed /etc/multiroom/endpoint.env and render the per-device configuration.
+# The package itself ships no per-device file.
+set -e
+
+getent group audio >/dev/null 2>&1 || groupadd --system audio || true
+id librespot >/dev/null 2>&1 ||
+  useradd -r -s /usr/sbin/nologin -G audio librespot || true
+install -d -o librespot -g audio /var/cache/librespot 2>/dev/null ||
+  install -d /var/cache/librespot || true
+
+install -d -m 755 /etc/multiroom
+if [ ! -e /etc/multiroom/endpoint.env ]; then
+  install -m 644 /usr/share/multiroom/endpoint.env.example \
+    /etc/multiroom/endpoint.env
+fi
+
+systemd-tmpfiles --create /etc/tmpfiles.d/multiroom.conf >/dev/null 2>&1 ||
+  systemd-tmpfiles --create >/dev/null 2>&1 || true
+
+systemctl daemon-reload >/dev/null 2>&1 || true
+
+# A fresh install works with the defaults (the device name is the hostname).
+# A missing DAC or an overlay root must not fail the package install: the
+# operator can fix endpoint.env and re-run the command.
+if ! /usr/local/bin/multiroom-configure; then
+  echo "multiroom-endpoint: configuration did not complete; edit" \
+    "/etc/multiroom/endpoint.env and run 'sudo multiroom-configure'" >&2
+fi
+
+exit 0
