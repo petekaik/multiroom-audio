@@ -11,6 +11,8 @@ set -euo pipefail
 for bin in "$@"; do ldd "$bin"; done |
   awk '/=> \// { print $3 }' | sort -u |
   while read -r lib; do
-    dpkg -S "$lib" 2>/dev/null | sed 's/:.*//' | head -n1
+    # merged-/usr: dpkg only knows the real /usr/lib path, not the /lib symlink
+    real=$(readlink -f "$lib")
+    { dpkg -S "$real" 2>/dev/null || true; } | sed 's/:.*//' | head -n1
   done |
   sort -u | paste -sd, - | sed 's/,/, /g'
