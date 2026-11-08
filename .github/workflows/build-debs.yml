@@ -219,7 +219,7 @@ jobs:
           set -euo pipefail
           bin=librespot/target/arm-unknown-linux-gnueabihf/release/librespot
           file "$bin"
-          readelf -A "$bin" | grep -q 'Tag_CPU_arch: v6'
+          readelf -A "$bin" | tee /dev/stderr | grep -q 'Tag_CPU_arch: v6'
           sudo install -m 755 "$bin" rootfs/usr/local/bin/librespot
 
           sudo -E bash packaging/with-chroot.sh rootfs \

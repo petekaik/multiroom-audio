@@ -50,7 +50,7 @@ build shairport-sync "$shairport_ref" "$shairport_flags"
 
 # Runtime library packages, resolved against the rootfs's dpkg database.
 stage=$work/stage
-deps_nqptp=$(bash "$root/packaging/runtime-deps.sh" "$stage/nqptp/usr/local/bin/nqptp")
+deps_nqptp=$(bash -x "$root/packaging/runtime-deps.sh" "$stage/nqptp/usr/local/bin/nqptp")
 deps_shairport=$(bash "$root/packaging/runtime-deps.sh" \
   "$stage/shairport-sync/usr/local/bin/shairport-sync")
 echo "== deps nqptp: $deps_nqptp"
