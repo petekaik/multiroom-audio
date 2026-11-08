@@ -281,9 +281,26 @@ vcgencmd get_throttled
 `0x0` is healthy. Bit 0 means undervoltage now; bit 16 means it happened since
 boot. A power bank that sags under load causes stutter and card corruption.
 
-Unclean power loss can corrupt the SD card. Shut down with `sudo poweroff` when
-you can, keep a backup image of a working card, and consider a read-only root
-filesystem later if the endpoint lives on a switch.
+Unclean power loss can corrupt the SD card, so run the endpoint with a read-only root (next section).
+
+### Read-only root (survives pulling the plug)
+
+```bash
+scp scripts/readonly-root.sh <ssh-host>:/tmp/ && ssh <ssh-host> 'sudo sh /tmp/readonly-root.sh on' && ssh <ssh-host> sudo reboot
+```
+
+Uses the Raspberry Pi OS overlay (`overlayroot`, `overlayroot=tmpfs` in `cmdline.txt`): the SD card is mounted
+read-only and everything written after boot lives in a RAM layer (about 210 MB on a Zero W) that is discarded
+at reboot. Verified on a Zero W: the endpoint was playing Spotify, the plug was pulled, and it booted cleanly,
+chimed and was connectable again. Boot time is unchanged.
+
+What this means in practice:
+- The Spotify login cache (`/var/cache/librespot`), logs and anything else written at runtime are lost at every reboot.
+  Playback does not resume after a power cut; re-select the device in the app.
+- The DAC volume, WiFi profile and installed software live on the SD card and survive.
+- `systemd-remount-fs` logs a failure at boot; this is harmless with an overlay root.
+- To update or re-provision: `readonly-root.sh off`, reboot, do the work, `on`, reboot. `setup.sh` and
+  `provision.sh` refuse to run against an overlay root so changes cannot silently vanish.
 
 ### Boot time
 
