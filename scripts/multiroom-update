@@ -25,7 +25,7 @@ LOG=/boot/firmware/multiroom-update.log
 LOCK=/run/lock/multiroom-update.lock
 BACKUP_ROOT=/var/backups/multiroom
 SERVICES=(nqptp shairport-sync librespot)
-PACKAGES=(multiroom-librespot multiroom-shairport-sync multiroom-nqptp)
+PACKAGES=(multiroom-librespot multiroom-shairport-sync multiroom-nqptp multiroom-endpoint)
 
 usage() {
   cat <<EOF
@@ -215,6 +215,9 @@ restore_binaries() { # restore_binaries <timestamp>
   log "restored the previous binaries from $dir"
 }
 
+# dpkg replaces files by rename, so a running multiroom-update keeps its old
+# inode while it upgrades multiroom-endpoint; the new script takes effect on the
+# next run (the maintenance boot reboots anyway).
 upgrade() {
   local opts=(-y -o Dpkg::Options::=--force-confold)
   if [ "$AUTO_OS_UPDATES" = yes ]; then
