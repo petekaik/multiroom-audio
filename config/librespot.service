@@ -1,0 +1,14 @@
+[Unit]
+Description=librespot Spotify Connect
+Wants=network-online.target sound.target
+After=network-online.target sound.target
+
+[Service]
+User=librespot
+Group=audio
+ExecStart=/usr/local/bin/librespot --name "@DEVICE_NAME@" --backend alsa --device default --bitrate @SPOTIFY_BITRATE@ --initial-volume 75 --device-type speaker --cache /var/cache/librespot --disable-audio-cache --onevent "/usr/local/bin/audio-claim spotify"
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

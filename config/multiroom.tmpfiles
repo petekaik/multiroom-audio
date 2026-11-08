@@ -1,0 +1,2 @@
+d /run/multiroom 0775 root audio -
+f /run/multiroom/owner 0664 root audio -

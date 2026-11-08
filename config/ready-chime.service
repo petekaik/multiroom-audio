@@ -1,0 +1,14 @@
+[Unit]
+Description=Play a chime when the audio endpoint is ready
+After=network-online.target sound.target nqptp.service shairport-sync.service librespot.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=librespot
+Group=audio
+Environment=HOME=/var/cache/librespot
+ExecStart=/usr/local/bin/ready-chime
+
+[Install]
+WantedBy=multi-user.target

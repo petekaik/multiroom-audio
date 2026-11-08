@@ -1,0 +1,2 @@
+librespot ALL=(root) NOPASSWD: /usr/bin/systemctl restart shairport-sync
+shairport-sync ALL=(root) NOPASSWD: /usr/bin/systemctl restart librespot

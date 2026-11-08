@@ -1,0 +1,14 @@
+#!/bin/sh
+# usage: audio-claim spotify|airplay
+# Last one to start wins: stop the other service so only one stream plays.
+# librespot calls it via --onevent, shairport-sync via sessioncontrol.
+# ponytail: "pause" = restart the other daemon (drops its session; the sender app falls back
+# to its previous device). Upgrade to a real pause only if that annoys.
+D=/run/multiroom; me=$1
+[ -n "$PLAYER_EVENT" ] && case $PLAYER_EVENT in session_connected|playing|started) ;; *) exit 0;; esac
+[ "$(cat $D/owner 2>/dev/null)" = "$me" ] && exit 0
+echo "$me" > $D/owner
+case $me in
+  spotify) sudo -n /usr/bin/systemctl restart shairport-sync ;;
+  airplay) sudo -n /usr/bin/systemctl restart librespot ;;
+esac
