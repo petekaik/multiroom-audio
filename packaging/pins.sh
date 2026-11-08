@@ -5,7 +5,11 @@
 # scripts/package-binaries.sh call this; no version is hard-coded here.
 #
 # usage: packaging/pins.sh nqptp-ref|shairport-ref|librespot-version
+#        packaging/pins.sh deb-version nqptp|shairport-sync|librespot
 #        packaging/pins.sh configure-flags nqptp|shairport-sync
+#
+# deb-version appends the CI run number, so apt always sees a higher version:
+# <upstream>-<GITHUB_RUN_NUMBER>. Outside CI it prints <upstream>-0local.
 set -euo pipefail
 
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -56,6 +60,19 @@ case ${1:-} in
     [ -n "$v" ] || v=$(pin LIBRESPOT_VERSION "$DIR/config/endpoint.env.example")
     value "$v" LIBRESPOT_VERSION
     ;;
+  deb-version)
+    case ${2:-} in
+      nqptp) v=$(pin NQPTP_REF) ;;
+      shairport-sync) v=$(pin SHAIRPORT_REF) ;;
+      librespot)
+        v=$(pin LIBRESPOT_VERSION "$ENDPOINT")
+        [ -n "$v" ] || v=$(pin LIBRESPOT_VERSION "$DIR/config/endpoint.env.example")
+        ;;
+      *) echo "usage: $0 deb-version nqptp|shairport-sync|librespot" >&2; exit 2 ;;
+    esac
+    v=$(value "$v" "upstream version for $2")
+    printf '%s-%s\n' "${v#v}" "${GITHUB_RUN_NUMBER:-0local}"
+    ;;
   configure-flags)
     case ${2:-} in
       nqptp | shairport-sync) value "$(configure_flags "$2")" "configure flags for $2" ;;
@@ -63,7 +80,7 @@ case ${1:-} in
     esac
     ;;
   *)
-    echo "usage: $0 nqptp-ref|shairport-ref|librespot-version|configure-flags <project>" >&2
+    echo "usage: $0 nqptp-ref|shairport-ref|librespot-version|deb-version <pkg>|configure-flags <project>" >&2
     exit 2
     ;;
 esac

@@ -1,0 +1,120 @@
+name: promote-stable
+
+# Promote canary entries to stable once they have soaked long enough.
+# A human blocks promotion by opening an issue labelled `hold` (or
+# `canary-regression`) in this repository; the workflow does not promote while
+# any such issue is open.
+
+on:
+  schedule:
+    # Daily, off-peak, not minute 0.
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+    inputs:
+      now:
+        description: Skip the soak and promote immediately
+        type: boolean
+        default: false
+      soak_days:
+        description: Minimum age of a canary entry in days
+        default: '3'
+
+permissions:
+  contents: write
+  issues: read
+
+concurrency:
+  group: apt-publish
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for hold issues
+        id: hold
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          regression=$(gh issue list --state open --label canary-regression \
+            --limit 1 --json number --jq 'length')
+          hold=$(gh issue list --state open --label hold \
+            --limit 1 --json number --jq 'length')
+          count=$((regression + hold))
+          echo "count=$count" >>"$GITHUB_OUTPUT"
+          if [ "$count" -gt 0 ]; then
+            echo "promotion blocked: $count open canary-regression/hold issue(s)" >&2
+          fi
+
+      - name: Install the apt repository deploy key
+        if: steps.hold.outputs.count == '0'
+        env:
+          APT_DEPLOY_KEY: ${{ secrets.APT_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$APT_DEPLOY_KEY" >"$HOME/.ssh/id_apt"
+          chmod 600 "$HOME/.ssh/id_apt"
+          echo "GIT_SSH_COMMAND=ssh -i $HOME/.ssh/id_apt -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" >>"$GITHUB_ENV"
+
+      - name: Check out the apt repository
+        if: steps.hold.outputs.count == '0'
+        run: git clone git@github.com:petekaik/multiroom-audio-apt.git apt-repo
+
+      - name: Promote canary to stable
+        if: steps.hold.outputs.count == '0'
+        id: promote
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          NOW: ${{ inputs.now }}
+          SOAK_DAYS: ${{ inputs.soak_days }}
+        run: |
+          set -euo pipefail
+          if [ "${NOW:-false}" = "true" ]; then
+            args=(--min-age-days 0)
+          else
+            args=(--min-age-days "${SOAK_DAYS:-3}")
+          fi
+          summary=$(bash scripts/apt-promote.sh apt-repo "${args[@]}")
+          echo "summary=$summary" >>"$GITHUB_OUTPUT"
+          echo "promoted: ${summary:-nothing}"
+
+      - name: Commit and push the apt repository
+        if: steps.hold.outputs.count == '0' && steps.promote.outputs.summary != ''
+        env:
+          SUMMARY: ${{ steps.promote.outputs.summary }}
+        run: |
+          set -euo pipefail
+          git -C apt-repo config user.name petekaik
+          git -C apt-repo config user.email 43112785+petekaik@users.noreply.github.com
+          git -C apt-repo add -A
+          if git -C apt-repo diff --cached --quiet; then
+            echo "apt repository is already up to date"
+            exit 0
+          fi
+          git -C apt-repo commit -m "stable: $SUMMARY"
+          for attempt in 1 2 3; do
+            if git -C apt-repo push origin HEAD:main; then
+              exit 0
+            fi
+            echo "push failed (attempt $attempt/3); rebasing on origin/main" >&2
+            git -C apt-repo pull --rebase origin main || git -C apt-repo rebase --abort || true
+            sleep 5
+          done
+          echo "could not push the apt repository after 3 attempts" >&2
+          exit 1
+
+      - name: Wait for Pages and verify stable
+        if: steps.promote.outputs.summary != ''
+        run: |
+          sleep 60
+          . scripts/apt-lib.sh
+          bash scripts/apt-verify.sh "$APT_BASE_URL" stable
+
+      - name: Remove the apt repository deploy key
+        if: always()
+        run: rm -f "$HOME/.ssh/id_apt"

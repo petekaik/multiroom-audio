@@ -17,9 +17,22 @@ on:
       rootfs_epoch:
         description: Cache-busting value for the cached rootfs
         default: '0'
+      publish:
+        description: Publish the built debs to the apt repository (canary)
+        type: boolean
+        default: false
   push:
+    # The source repository's default branch. A push here with one of the
+    # paths below publishes canary; pull requests never publish.
+    branches:
+      - master
     tags:
       - 'v*'
+    paths:
+      - scripts/setup.sh
+      - config/endpoint.env.example
+      - packaging/**
+      - .github/workflows/build-debs.yml
 
 permissions:
   contents: write
@@ -104,7 +117,8 @@ jobs:
       - name: Build, package and smoke-test nqptp + shairport-sync
         run: |
           sudo -E bash packaging/with-chroot.sh rootfs \
-            /bin/bash /build/multiroom-audio/packaging/build-audio.sh /build/out
+            /bin/bash /build/multiroom-audio/packaging/build-audio.sh \
+            /build/out "$GITHUB_RUN_NUMBER"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -154,7 +168,9 @@ jobs:
 
       - name: Read librespot version
         id: version
-        run: echo "value=$(bash packaging/pins.sh librespot-version)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "upstream=$(bash packaging/pins.sh librespot-version)" >> "$GITHUB_OUTPUT"
+          echo "deb=$(bash packaging/pins.sh deb-version librespot)" >> "$GITHUB_OUTPUT"
 
       # The Raspbian rootfs's own gcc is the compiler and linker driver (see
       # the cross-compile step), so no Ubuntu armhf cross toolchain is needed.
@@ -197,7 +213,7 @@ jobs:
       # patch ring's arm asm and record it here and in docs/ci.md.
       - name: Cross-compile librespot
         env:
-          VERSION: ${{ steps.version.outputs.value }}
+          VERSION: ${{ steps.version.outputs.upstream }}
           SYSROOT: ${{ github.workspace }}/rootfs
           TARGET: arm-unknown-linux-gnueabihf
         run: |
@@ -273,7 +289,8 @@ jobs:
 
       - name: Smoke-test and package librespot
         env:
-          VERSION: ${{ steps.version.outputs.value }}
+          VERSION: ${{ steps.version.outputs.upstream }}
+          DEB_VERSION: ${{ steps.version.outputs.deb }}
           SYSROOT: ${{ github.workspace }}/rootfs
         run: |
           set -euo pipefail
@@ -291,7 +308,7 @@ jobs:
 
           staging=$(mktemp -d)
           install -Dm755 "$bin" "$staging/usr/local/bin/librespot"
-          bash packaging/make-deb.sh librespot "$VERSION" "$staging" "$deps" dist-librespot
+          bash packaging/make-deb.sh librespot "$DEB_VERSION" "$staging" "$deps" dist-librespot
 
       # Runs only after a failure (the ARMv6 check above or the smoke test).
       # Names every rlib member and toolchain startup object that is not ARMv6
@@ -348,3 +365,99 @@ jobs:
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag
           gh release upload "$GITHUB_REF_NAME" dist/*.deb --clobber
+
+  publish:
+    # Canary is published from the default branch, a v* tag, or a manual run
+    # with publish=true. Never from a pull request or any other branch.
+    #
+    # The librespot job is allowed to fail; publish whatever the audio job
+    # produced only when audio itself succeeded.
+    needs: [audio, librespot]
+    if: |
+      !cancelled() &&
+      needs.audio.result == 'success' &&
+      (
+        (github.event_name == 'workflow_dispatch' && inputs.publish == true) ||
+        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+        (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+      )
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: apt-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: debs-audio
+          path: debs
+
+      - uses: actions/download-artifact@v4
+        if: needs.librespot.result == 'success'
+        with:
+          name: debs-librespot
+          path: debs
+
+      - name: Install publishing tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils gnupg
+
+      - name: Install the apt repository deploy key
+        env:
+          APT_DEPLOY_KEY: ${{ secrets.APT_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$APT_DEPLOY_KEY" >"$HOME/.ssh/id_apt"
+          chmod 600 "$HOME/.ssh/id_apt"
+          echo "GIT_SSH_COMMAND=ssh -i $HOME/.ssh/id_apt -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" >>"$GITHUB_ENV"
+
+      - name: Check out the apt repository
+        run: git clone git@github.com:petekaik/multiroom-audio-apt.git apt-repo
+
+      - name: Publish to canary
+        id: publish
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          summary=$(bash scripts/apt-publish.sh canary debs apt-repo)
+          echo "summary=$summary" >>"$GITHUB_OUTPUT"
+          echo "published: ${summary:-nothing}"
+
+      - name: Commit and push the apt repository
+        if: steps.publish.outputs.summary != ''
+        env:
+          SUMMARY: ${{ steps.publish.outputs.summary }}
+        run: |
+          set -euo pipefail
+          git -C apt-repo config user.name petekaik
+          git -C apt-repo config user.email 43112785+petekaik@users.noreply.github.com
+          git -C apt-repo add -A
+          if git -C apt-repo diff --cached --quiet; then
+            echo "apt repository is already up to date"
+            exit 0
+          fi
+          git -C apt-repo commit -m "canary: $SUMMARY"
+          for attempt in 1 2 3; do
+            if git -C apt-repo push origin HEAD:main; then
+              exit 0
+            fi
+            echo "push failed (attempt $attempt/3); rebasing on origin/main" >&2
+            git -C apt-repo pull --rebase origin main || git -C apt-repo rebase --abort || true
+            sleep 5
+          done
+          echo "could not push the apt repository after 3 attempts" >&2
+          exit 1
+
+      - name: Wait for Pages and verify canary
+        run: |
+          sleep 60
+          . scripts/apt-lib.sh
+          bash scripts/apt-verify.sh "$APT_BASE_URL" canary
+
+      - name: Remove the apt repository deploy key
+        if: always()
+        run: rm -f "$HOME/.ssh/id_apt"

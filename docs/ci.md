@@ -43,6 +43,12 @@ nqptp/shairport-sync smoke test also asserts `readelf -A` reports
   packages.
 - **release** — on a `v*` tag, attaches every built `.deb` to the GitHub
   Release.
+- **publish** — publishes the built debs to the `canary` suite of the apt
+  repository on a default-branch push, a `v*` tag, or a manual run with
+  `publish=true`. It needs `audio` to have succeeded; a failed `librespot`
+  only means that package is left out. The deploy key and signing key setup,
+  the push retry and the post-publish verification are described in
+  [`apt.md`](apt.md).
 
 ## librespot: keeping the binary safe on ARMv6
 
@@ -145,11 +151,16 @@ gh run watch <run-id>
 gh run download <run-id> -D ci-debs     # artifacts debs-audio, debs-librespot
 ```
 
-A tag push runs it too and publishes the debs:
+A tag push runs it too, attaches the debs to the GitHub Release and publishes
+them to the apt `canary` suite:
 
 ```bash
 git tag v0.1.0 && git push origin v0.1.0
 ```
+
+Every deb version is `<upstream>-<GITHUB_RUN_NUMBER>` (for example
+`5.6.2-57`). Local builds made with `scripts/package-binaries.sh` use
+`<upstream>-0local`.
 
 If `build-deps.txt` is unchanged but the Raspbian repository has moved on and
 you need a fresh rootfs, dispatch with a new cache epoch:
@@ -241,6 +252,7 @@ install.
 - **No versioned `Depends:`.** `ldd` + `dpkg -S` yields package names only. An
   apt upgrade that changes a soname can still break an installed deb; the
   health checks in `docs/updates.md` §3 catch that.
-- **Not a complete update path.** This produces packages. Publishing them to
-  an apt repository and having the Pis `apt upgrade` is the next step; the
-  bench Zero remains the canary.
+- **Publishing is separate from building.** The `publish` job commits debs to
+  the apt repository, but it does not prove they run on a Pi. The bench Zero
+  remains the canary; promotion to `stable` waits for the soak and for the
+  `hold` label. See [`apt.md`](apt.md).

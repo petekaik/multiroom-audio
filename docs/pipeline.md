@@ -1,8 +1,11 @@
 # CI pipeline — what runs and why
 
-Two workflows: [`build-debs.yml`](../.github/workflows/build-debs.yml) builds
-the packages, and [`watch-upstream.yml`](../.github/workflows/watch-upstream.yml)
-watches upstream and the pinned Rust dependencies.
+Three workflows: [`build-debs.yml`](../.github/workflows/build-debs.yml) builds
+and publishes the packages, [`promote-stable.yml`](../.github/workflows/promote-stable.yml)
+soaks canary and promotes it to stable, and
+[`watch-upstream.yml`](../.github/workflows/watch-upstream.yml) watches upstream
+and the pinned Rust dependencies. See [`apt.md`](apt.md) for the repository
+layout and the suites.
 
 ## Triggers
 
@@ -12,6 +15,8 @@ watches upstream and the pinned Rust dependencies.
 | A `cargo audit` finding in the pinned librespot | `watch-upstream` → `advisories`, daily | one open issue titled `librespot <version>: cargo audit findings`, updated in place |
 | An OS or C-library security fix | **nothing here** | not rebuilt by CI. The device update agent applies Raspberry Pi OS packages from the apt repo on the device (separate work; not implemented here) |
 | The start of a new ISO week | `watch-upstream` → `rootfs-freshness`, Monday | dispatches `build-debs.yml`; the cache key includes the ISO year-week, so the rootfs is rebuilt with current Raspbian security updates |
+| A push to `master` touching the build inputs, a `v*` tag, or a manual run with `publish=true` | `build-debs` → `publish` | publishes the built debs to the `canary` suite and verifies the served repository |
+| Daily at 05:23 UTC | `promote-stable` | promotes canary entries at least 3 days old to `stable`, unless an open `hold` or `canary-regression` issue blocks it |
 
 ## Notes
 

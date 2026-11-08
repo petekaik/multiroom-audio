@@ -6,11 +6,16 @@
 # Pins and configure flags are read from scripts/setup.sh build(); they are not
 # duplicated here. Configure flags are exactly the ones used on the device.
 #
-# usage: packaging/build-audio.sh <out-dir>
+# usage: packaging/build-audio.sh <out-dir> [ci-run-number]
+#
+# The run number becomes the Debian revision (<upstream>-<run>). It is passed
+# explicitly because sudo/chroot does not reliably preserve the environment;
+# omitting it (local build) gives <upstream>-0local.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-out=${1:?usage: $0 <out-dir>}
+out=${1:?usage: $0 <out-dir> [ci-run-number]}
+if [ -n "${2:-}" ]; then export GITHUB_RUN_NUMBER=$2; fi
 work=/build/work
 rm -rf "$work"
 mkdir -p "$work" "$out"
@@ -18,11 +23,13 @@ mkdir -p "$work" "$out"
 pins() { bash "$root/packaging/pins.sh" "$@"; }
 nqptp_ref=$(pins nqptp-ref)
 shairport_ref=$(pins shairport-ref)
+nqptp_ver=$(pins deb-version nqptp)
+shairport_ver=$(pins deb-version shairport-sync)
 nqptp_flags=$(pins configure-flags nqptp)
 shairport_flags=$(pins configure-flags shairport-sync)
 
-echo "nqptp $nqptp_ref: ./configure $nqptp_flags"
-echo "shairport-sync $shairport_ref: ./configure $shairport_flags"
+echo "nqptp $nqptp_ref ($nqptp_ver): ./configure $nqptp_flags"
+echo "shairport-sync $shairport_ref ($shairport_ver): ./configure $shairport_flags"
 
 clone() {
   local name=$1 ref=$2
@@ -56,9 +63,9 @@ deps_shairport=$(bash "$root/packaging/runtime-deps.sh" \
 echo "== deps nqptp: $deps_nqptp"
 echo "== deps shairport-sync: $deps_shairport"
 
-bash "$root/packaging/make-deb.sh" nqptp "$nqptp_ref" \
+bash "$root/packaging/make-deb.sh" nqptp "$nqptp_ver" \
   "$stage/nqptp" "$deps_nqptp" "$out"
-bash "$root/packaging/make-deb.sh" shairport-sync "$shairport_ref" \
+bash "$root/packaging/make-deb.sh" shairport-sync "$shairport_ver" \
   "$stage/shairport-sync" "$deps_shairport" "$out"
 
 echo "== smoke test"

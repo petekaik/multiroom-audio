@@ -75,6 +75,9 @@ for pkg in librespot shairport-sync nqptp; do
     shairport-sync) ver=$shairport_ver ;;
     nqptp) ver=$nqptp_ver ;;
   esac
+  # Local baseline debs are never published by CI, so they get a suffix that
+  # sorts below every CI version (apt wants <upstream>-<run number>).
+  ver="${ver#v}-0local"
   deps=$(bash "$here/packaging/runtime-deps.sh" "/usr/local/bin/$pkg")
   echo "packaging multiroom-$pkg $ver"
   bash "$here/packaging/make-deb.sh" "$pkg" "$ver" "$stage/$pkg" "$deps" "$dest"

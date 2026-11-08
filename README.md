@@ -340,7 +340,16 @@ clones, builds or installs. Rebuild and roll back safely, canary-first, as
 described in [`docs/updates.md`](docs/updates.md). OS security updates can be
 automated; the audio stack is upgraded by hand, one endpoint first.
 
-### Updating an endpoint
+### Updating from the apt repository
+
+CI publishes the debs to a public apt repository: `canary` on every build,
+`stable` after a soak (three days by default) and a manual `hold` check. Point
+a device at the suite in `/etc/apt/sources.list.d/multiroom-audio.sources` and
+use `apt update && apt install multiroom-nqptp multiroom-shairport-sync
+multiroom-librespot`. The layout, the deb822 example, blocking a promotion and
+key rotation are in [`docs/apt.md`](docs/apt.md).
+
+### Updating an endpoint from CI artifacts
 
 Once CI has built the debs, one command installs them on a Pi, restarts and
 health-checks the three services, and puts the read-only root back:
