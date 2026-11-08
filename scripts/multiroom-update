@@ -269,6 +269,9 @@ health_check() {
 
 finish() {
   rm -f "$PENDING"
+  # The next boot is an automatic one, not a power-up: skip the ready chime once
+  # (see config/chime-gate). Best effort; a failure here must not block the reboot.
+  : >/boot/firmware/multiroom-silent-boot || true
   sync
   log "re-enabling the read-only root and rebooting"
   readonly_root on

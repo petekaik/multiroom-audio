@@ -8,6 +8,8 @@ Type=oneshot
 User=librespot
 Group=audio
 Environment=HOME=/var/cache/librespot
+# A non-zero exit from the gate skips the chime quietly (automatic update reboots).
+ExecCondition=+/usr/local/bin/chime-gate
 ExecStart=/usr/local/bin/ready-chime
 
 [Install]

@@ -1,0 +1,10 @@
+#!/bin/sh
+# ExecCondition for ready-chime.service (runs as root). Exit 0 = play the chime, non-zero = stay silent.
+# Silent during an automatic update: the maintenance boot (pending flag) and the one boot after it
+# (marker written by multiroom-update). A real power-up has neither, so it still chimes.
+[ -e /boot/firmware/multiroom-update-pending ] && exit 1
+if [ -e /boot/firmware/multiroom-silent-boot ]; then
+  rm -f /boot/firmware/multiroom-silent-boot
+  exit 1
+fi
+exit 0

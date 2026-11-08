@@ -31,7 +31,7 @@ LIBRESPOT_BIN=${LIBRESPOT_BIN:-}
 UPDATE_CHANNEL=${UPDATE_CHANNEL:-off}
 UPDATE_WINDOW_HOUR=${UPDATE_WINDOW_HOUR:-3}
 AUTO_OS_UPDATES=${AUTO_OS_UPDATES:-yes}
-APT_REPO_URL=${APT_REPO_URL:-}
+APT_REPO_URL=${APT_REPO_URL:-https://gitpages.morgeweb.com/multiroom-audio-apt}
 APT_KEYRING=${APT_KEYRING:-config/multiroom-archive.gpg}
 
 NQPTP_REF=1.2.9
@@ -130,7 +130,7 @@ setup_updates() {
     *) keyring=$DIR/$APT_KEYRING ;;
   esac
   if [ ! -f "$keyring" ]; then
-    echo "updates: keyring not found: $keyring (see $DIR/config/multiroom-archive.gpg.placeholder)" >&2
+    echo "updates: keyring not found: $keyring" >&2
     return 1
   fi
 
@@ -187,6 +187,7 @@ base() {
   sudo install -m 644 "$REND/librespot.service" /etc/systemd/system/librespot.service
   sudo install -d /usr/local/share/multiroom && sudo install -m 644 "$DIR"/config/ready.wav "$DIR"/config/fail.wav /usr/local/share/multiroom/
   sudo install -m 755 "$DIR/config/ready-chime" /usr/local/bin/ready-chime
+  sudo install -m 755 "$DIR/config/chime-gate" /usr/local/bin/chime-gate
   sudo install -m 644 "$DIR/config/ready-chime.service" /etc/systemd/system/ready-chime.service
   sudo systemctl daemon-reload
   setup_airplay
