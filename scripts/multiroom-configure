@@ -1,0 +1,207 @@
+#!/bin/bash
+# multiroom-configure: render the per-device configuration of one endpoint.
+# Installed as /usr/local/bin/multiroom-configure. Run as root on the Pi.
+#
+# The only per-device source of truth is ENDPOINT_ENV (default
+# /etc/multiroom/endpoint.env). This command renders:
+#   /etc/asound.conf
+#   /etc/shairport-sync.conf
+#   /etc/systemd/system/librespot.service
+#   /etc/systemd/system/multiroom-update-check.timer
+#   /etc/multiroom/update.env
+# and, when UPDATE_CHANNEL is not off, the apt source and keyring.
+#
+# It also creates the librespot user and cache directory, applies the DAC
+# volume, runs zero-tuning.sh and (with BOOT_TRIM=yes) boot-trim.sh, and
+# enables/restarts the audio and update units. It NEVER enables the read-only
+# root: that stays an explicit operator decision.
+#
+# Sandbox (used by scripts/test-endpoint-package.sh):
+#   MULTIROOM_ROOT=<dir>          render under <dir>; skip systemctl/amixer/useradd
+#   MULTIROOM_ENDPOINT_ENV=<file> config file (default <root>/etc/multiroom/endpoint.env)
+#   MULTIROOM_TEMPLATES=<dir>     templates (default <root>/usr/share/multiroom)
+#   MULTIROOM_BASE=<dir>          base for a relative APT_KEYRING
+set -euo pipefail
+
+PROG=multiroom-configure
+ROOT=${MULTIROOM_ROOT:-}
+SANDBOX=no
+[ -n "$ROOT" ] && SANDBOX=yes
+root_path() { printf '%s%s\n' "$ROOT" "$1"; }
+
+say() { printf '%s: %s\n' "$PROG" "$*" >&2; }
+die() {
+  say "$*"
+  exit 1
+}
+
+ENV_FILE=${MULTIROOM_ENDPOINT_ENV:-$(root_path /etc/multiroom/endpoint.env)}
+TEMPLATES=${MULTIROOM_TEMPLATES:-$(root_path /usr/share/multiroom)}
+[ -r "$ENV_FILE" ] || die "no readable config: $ENV_FILE"
+
+if [ "$SANDBOX" = no ]; then
+  [ "$(id -u)" -eq 0 ] || die "must run as root"
+  if [ "$(findmnt -n -o FSTYPE / 2>/dev/null || true)" = overlay ]; then
+    die "root is read-only (overlay); changes would vanish at reboot. Run 'readonly-root.sh off', reboot, retry."
+  fi
+fi
+
+for t in asound.conf librespot.service shairport-sync.conf multiroom-update-check.timer; do
+  [ -r "$TEMPLATES/$t" ] || die "missing template $TEMPLATES/$t"
+done
+
+# shellcheck disable=SC1090
+. "$ENV_FILE"
+
+DEVICE_NAME=${DEVICE_NAME:-$(hostname)}
+DAC_CARD=${DAC_CARD:-Device}
+DAC_MIXER=${DAC_MIXER:-Speaker}
+DAC_VOLUME=${DAC_VOLUME:-70}
+SPOTIFY_BITRATE=${SPOTIFY_BITRATE:-160}
+UPDATE_CHANNEL=${UPDATE_CHANNEL:-off}
+UPDATE_WINDOW_HOUR=${UPDATE_WINDOW_HOUR:-3}
+AUTO_OS_UPDATES=${AUTO_OS_UPDATES:-yes}
+APT_REPO_URL=${APT_REPO_URL:-https://gitpages.morgeweb.com/multiroom-audio-apt}
+APT_KEYRING=${APT_KEYRING:-$(root_path /usr/share/multiroom/multiroom-archive.gpg)}
+BOOT_TRIM=${BOOT_TRIM:-yes}
+
+case $DEVICE_NAME in
+  *'"'*) die "DEVICE_NAME must not contain double quotes" ;;
+esac
+case $UPDATE_CHANNEL in
+  off | stable | canary) ;;
+  *) die "UPDATE_CHANNEL must be off, stable or canary" ;;
+esac
+case $AUTO_OS_UPDATES in
+  yes | no) ;;
+  *) die "AUTO_OS_UPDATES must be yes or no" ;;
+esac
+case $UPDATE_WINDOW_HOUR in
+  '' | *[!0-9]*) die "UPDATE_WINDOW_HOUR must be an hour 0-23" ;;
+esac
+[ "$UPDATE_WINDOW_HOUR" -le 23 ] || die "UPDATE_WINDOW_HOUR must be 0-23"
+
+# Render the templates with sed (no templating dependency). Escape the sed
+# replacement metacharacters so values like "Kitchen & Hall" survive.
+esc() { printf '%s' "$1" | sed 's/[\\&|]/\\&/g'; }
+REND=$(mktemp -d)
+trap 'rm -rf "$REND"' EXIT
+render() {
+  sed -e "s|@DEVICE_NAME@|$(esc "$DEVICE_NAME")|g" \
+    -e "s|@DAC_CARD@|$(esc "$DAC_CARD")|g" \
+    -e "s|@DAC_MIXER@|$(esc "$DAC_MIXER")|g" \
+    -e "s|@DAC_VOLUME@|$(esc "$DAC_VOLUME")|g" \
+    -e "s|@SPOTIFY_BITRATE@|$(esc "$SPOTIFY_BITRATE")|g" \
+    -e "s|@UPDATE_WINDOW_HOUR@|$(esc "$UPDATE_WINDOW_HOUR")|g" "$1" >"$2"
+}
+render "$TEMPLATES/asound.conf" "$REND/asound.conf"
+render "$TEMPLATES/librespot.service" "$REND/librespot.service"
+render "$TEMPLATES/shairport-sync.conf" "$REND/shairport-sync.conf"
+render "$TEMPLATES/multiroom-update-check.timer" "$REND/multiroom-update-check.timer"
+
+install_file() { # install_file <mode> <source> <absolute path>
+  local dest
+  dest=$(root_path "$3")
+  mkdir -p "$(dirname "$dest")"
+  install -m "$1" "$2" "$dest"
+}
+
+install_file 644 "$REND/asound.conf" /etc/asound.conf
+install_file 644 "$REND/shairport-sync.conf" /etc/shairport-sync.conf
+install_file 644 "$REND/librespot.service" /etc/systemd/system/librespot.service
+install_file 644 "$REND/multiroom-update-check.timer" /etc/systemd/system/multiroom-update-check.timer
+
+# Resolve the keyring against the repository root for source installs; the
+# package ships an absolute path.
+keyring=$APT_KEYRING
+case $keyring in
+  /*) ;;
+  *) keyring=${MULTIROOM_BASE:-$PWD}/$keyring ;;
+esac
+
+tmp=$(mktemp)
+{
+  printf 'UPDATE_CHANNEL=%q\n' "$UPDATE_CHANNEL"
+  printf 'UPDATE_WINDOW_HOUR=%q\n' "$UPDATE_WINDOW_HOUR"
+  printf 'AUTO_OS_UPDATES=%q\n' "$AUTO_OS_UPDATES"
+  printf 'APT_REPO_URL=%q\n' "$APT_REPO_URL"
+  printf 'APT_KEYRING=%q\n' "$keyring"
+} >"$tmp"
+install_file 644 "$tmp" /etc/multiroom/update.env
+rm -f "$tmp"
+
+if [ "$UPDATE_CHANNEL" != off ] && [ -n "$APT_REPO_URL" ]; then
+  [ -f "$keyring" ] || die "keyring not found: $keyring"
+  install_file 644 "$keyring" /usr/share/keyrings/multiroom-archive.gpg
+  tmp=$(mktemp)
+  printf 'Types: deb\nURIs: %s\nSuites: %s\nComponents: main\nSigned-By: /usr/share/keyrings/multiroom-archive.gpg\n' \
+    "$APT_REPO_URL" "$UPDATE_CHANNEL" >"$tmp"
+  install_file 644 "$tmp" /etc/apt/sources.list.d/multiroom.sources
+  rm -f "$tmp"
+else
+  rm -f "$(root_path /etc/apt/sources.list.d/multiroom.sources)"
+fi
+
+if [ "$SANDBOX" = yes ]; then
+  say "rendered into $ROOT (sandbox: system commands skipped)"
+  exit 0
+fi
+
+# librespot user and cache.
+getent group audio >/dev/null 2>&1 || groupadd --system audio || true
+if ! id librespot >/dev/null 2>&1; then
+  useradd -r -s /usr/sbin/nologin -G audio librespot ||
+    die "cannot create the librespot user"
+fi
+install -d -o librespot -g audio /var/cache/librespot 2>/dev/null ||
+  install -d /var/cache/librespot
+command -v systemd-tmpfiles >/dev/null 2>&1 &&
+  systemd-tmpfiles --create >/dev/null 2>&1 || true
+
+# Free CPU and stop WiFi power-save stutter, then set the DAC volume.
+if [ -x /usr/local/bin/zero-tuning.sh ]; then
+  /usr/local/bin/zero-tuning.sh || say "warning: zero-tuning.sh failed"
+fi
+if command -v amixer >/dev/null 2>&1; then
+  amixer -c "$DAC_CARD" sset "$DAC_MIXER" "$DAC_VOLUME%" >/dev/null 2>&1 ||
+    say "warning: could not set $DAC_MIXER to $DAC_VOLUME% on card $DAC_CARD"
+  command -v alsactl >/dev/null 2>&1 && alsactl store >/dev/null 2>&1 || true
+else
+  say "warning: amixer not found; skipped the DAC volume"
+fi
+
+if [ "$BOOT_TRIM" = yes ] && [ -x /usr/local/bin/boot-trim.sh ]; then
+  /usr/local/bin/boot-trim.sh || say "warning: boot-trim.sh failed"
+fi
+
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload
+
+  for u in nqptp shairport-sync; do
+    if systemctl cat "$u.service" >/dev/null 2>&1; then
+      systemctl enable --now "$u.service" >/dev/null 2>&1 ||
+        say "warning: could not enable $u.service"
+      systemctl restart "$u.service" >/dev/null 2>&1 || true
+    else
+      say "skip: $u.service is not installed"
+    fi
+  done
+
+  if systemctl cat librespot.service >/dev/null 2>&1; then
+    systemctl enable librespot.service >/dev/null 2>&1 || true
+    systemctl restart librespot.service >/dev/null 2>&1 || true
+  fi
+  if systemctl cat ready-chime.service >/dev/null 2>&1; then
+    systemctl enable ready-chime.service >/dev/null 2>&1 || true
+  fi
+
+  if [ "$UPDATE_CHANNEL" = off ]; then
+    systemctl disable --now multiroom-update-check.timer >/dev/null 2>&1 || true
+    systemctl disable multiroom-update.service >/dev/null 2>&1 || true
+  else
+    systemctl enable multiroom-update.service >/dev/null 2>&1 || true
+    systemctl enable --now multiroom-update-check.timer >/dev/null 2>&1 || true
+  fi
+fi
+
+say "configured $DEVICE_NAME (card $DAC_CARD, channel $UPDATE_CHANNEL)"
