@@ -19,7 +19,7 @@ covers the device side only: how it is configured and what it does.
 3. It runs `apt-get update` (the package lists live in RAM on the overlay root)
    and compares the candidates. With `AUTO_OS_UPDATES=yes` any upgradable
    package counts; with `no`, only `multiroom-librespot`,
-   `multiroom-shairport-sync` and `multiroom-nqptp`.
+   `multiroom-shairport-sync`, `multiroom-nqptp` and `multiroom-endpoint`.
 4. If nothing is pending, it logs `no updates pending` and exits 0.
 5. If something is pending, it writes `/boot/firmware/multiroom-update-pending`
    (timestamp, attempt number, candidate hash), disables the overlay with
@@ -29,7 +29,10 @@ covers the device side only: how it is configured and what it does.
    `/usr/local/bin/{librespot,shairport-sync,nqptp}` to
    `/var/backups/multiroom/<timestamp>/`, then runs a full `dist-upgrade`
    (`AUTO_OS_UPDATES=yes`) or `install --only-upgrade multiroom-*`
-   (`AUTO_OS_UPDATES=no`).
+   (`AUTO_OS_UPDATES=no`, which includes `multiroom-endpoint`). dpkg replaces
+   the running script by rename, so a `multiroom-update` that upgrades its own
+   package finishes on the old inode; the new script takes effect on the next
+   run. The maintenance boot reboots anyway.
 7. It restarts the three services, waits 8 s, and runs the same health check as
    `scripts/update-endpoint.sh`: all three units active, `shairport-sync -V`
    mentions `AirPlay2`, `librespot --version` runs, and mDNS advertises the
@@ -52,32 +55,37 @@ exclusive. Every step is logged with a `multiroom-update:` prefix to the journal
 
 ## Configuration
 
-Set these in `config/endpoint.env` (see `config/endpoint.env.example`) and
-re-run `scripts/setup.sh base`.
+Set these in `/etc/multiroom/endpoint.env` (the package) or
+`config/endpoint.env` (a source checkout), then run `sudo multiroom-configure`
+or `scripts/setup.sh base`.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `UPDATE_CHANNEL` | `off` | `off`, `stable` or `canary`. `off` installs nothing and disables the timer. |
+| `UPDATE_CHANNEL` | `off` | `off`, `stable` or `canary`. `off` installs no apt source and disables the timer. |
 | `UPDATE_WINDOW_HOUR` | `3` | Local hour (0-23) of the daily check; the timer adds 0-30 random minutes. |
 | `AUTO_OS_UPDATES` | `yes` | `yes` applies all apt upgradable packages; `no` only `multiroom-*`. |
-| `APT_REPO_URL` | empty | Base URL of the signed repository. Empty leaves the agent uninstalled. |
-| `APT_KEYRING` | `config/multiroom-archive.gpg` | Public keyring; a relative path is resolved from the repository root. |
+| `APT_REPO_URL` | the project repository | Base URL of the signed repository. Empty leaves the agent uninstalled. |
+| `APT_KEYRING` | `/usr/share/multiroom/multiroom-archive.gpg` | Public keyring; a relative path is resolved from the repository root by `setup.sh`. |
 
-`setup.sh` installs the agent only when `UPDATE_CHANNEL` is not `off` and
-`APT_REPO_URL` is set. It writes:
+The package ships `multiroom-update`, `readonly-root.sh` and the static units.
+`multiroom-configure` installs the runtime pieces only when `UPDATE_CHANNEL` is
+not `off` and `APT_REPO_URL` is set. It writes:
 
-- `/usr/local/bin/multiroom-update` and `/usr/local/bin/readonly-root.sh`
-- `/etc/systemd/system/multiroom-update.service` (apply at boot)
-- `/etc/systemd/system/multiroom-update-check.service` and `.timer`
 - `/etc/multiroom/update.env` (the runtime copy of the variables above)
 - `/usr/share/keyrings/multiroom-archive.gpg`
 - `/etc/apt/sources.list.d/multiroom.sources` (deb822, `Suites:
-  $UPDATE_CHANNEL`)
+  $UPDATE_CHANNEL`, no `Architectures:` line)
+- `/etc/systemd/system/multiroom-update-check.timer` (rendered with the window
+  hour)
 
-The real keyring is not in this repository. Export it from the repository
-signing key when the repository is published; `config/multiroom-archive.gpg`
-should then exist on the workstation that runs `setup.sh`.
-`config/multiroom-archive.gpg.placeholder` documents this and is not a key.
+and enables `multiroom-update.service` and the daily timer. With `off` it
+removes the apt source and disables both units. It never enables the read-only
+root.
+
+The repository public key is `config/multiroom-archive.gpg`; the package
+installs it as `/usr/share/multiroom/multiroom-archive.gpg`, and a source
+checkout copies it to the same path during `setup.sh base`.
+
 ## Files under /boot/firmware
 
 All three are plain text on the FAT boot partition, so they survive reboots and
@@ -122,9 +130,11 @@ If the root is already writable, `check` applies directly instead of rebooting.
 
 ## Disable updates
 
-Set `UPDATE_CHANNEL=off` in `config/endpoint.env`, run `scripts/setup.sh base`,
-then reboot. `setup.sh` disables and stops the timer, disables the apply unit,
-and removes `/etc/apt/sources.list.d/multiroom.sources`.
+Set `UPDATE_CHANNEL=off` in `/etc/multiroom/endpoint.env`, run
+`sudo multiroom-configure`, then reboot. It disables and stops the timer,
+disables the apply unit, and removes
+`/etc/apt/sources.list.d/multiroom.sources`. (A source checkout does the same
+via `scripts/setup.sh base`.)
 
 To stop only the schedule without removing the repository:
 
@@ -141,9 +151,14 @@ you are disabling mid-update.
 
 - **OS package rollback.** Kernel, firmware and library upgrades are applied by
   `dist-upgrade` like any other package. If one of them breaks the endpoint,
-  there is no automatic rollback; only the three multiroom binaries are backed
-  up and restored. A bad kernel is found when the maintenance boot reboots into
-  the new kernel, and needs an SD-card reader or serial console to recover.
+  there is no automatic rollback; only the three compiled multiroom binaries
+  are backed up and restored. A bad kernel is found when the maintenance boot
+  reboots into the new kernel, and needs an SD-card reader or serial console to
+  recover.
+- **`multiroom-endpoint` rollback.** The scripts and templates in the endpoint
+  package are not restored by the binary rollback. A bad config or unit change
+  is fixed with `sudo apt install --reinstall multiroom-endpoint=<version>`
+  and `sudo multiroom-configure`.
 - **The apt repository and its signing.** Publishing, signing and the key
   rotation process are built separately. This agent only consumes the URL and
   keyring path from the config.
@@ -161,4 +176,5 @@ you are disabling mid-update.
 
 Implemented, but not yet exercised on a real endpoint: the overlay
 disable/reboot cycle, the apt transaction and the rollback path in this script
-have not run against a device.
+have not run against a device. The endpoint package itself has passed local
+layout/render tests and CI packaging, not a real installation.

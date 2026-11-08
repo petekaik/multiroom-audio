@@ -4,8 +4,10 @@ Turn a Raspberry Pi Zero W and a USB DAC into an AirPlay 2 + Spotify Connect
 endpoint for an existing amp or powered speaker. Two identical Pis can join the
 same AirPlay 2 group; Spotify Connect covers one room at a time.
 
-The device name, DAC card, mixer, volume and bitrate live in
-`config/endpoint.env` (gitignored), so one checkout provisions every endpoint.
+A device installs **one package**, `multiroom-endpoint`, from the signed apt
+repository, plus the three compiled programs it depends on. No repo checkout
+and no compiler on the Pi. The package and a source checkout share the same
+configuration command, `multiroom-configure`.
 
 ## 1. What you get
 
@@ -16,6 +18,8 @@ The device name, DAC card, mixer, volume and bitrate live in
 | `librespot` | Spotify Connect receiver |
 | `audio-claim` | lets the most recent stream take the DAC |
 | `ready-chime` | plays a chime on boot once the audio services are up |
+| `multiroom-configure` | renders per-device config from `/etc/multiroom/endpoint.env` |
+| `multiroom-update` | optional scheduled apt update in a writable maintenance boot |
 
 Both players share the DAC through an ALSA `dmix`, but there is still one DAC,
 so the last stream to start wins: `audio-claim` records the owner in
@@ -43,8 +47,8 @@ predictably on one core.
 - **AirPlay 2 does multiroom.** shairport-sync + nqptp join an existing AirPlay 2
   group from an iPhone or Mac, including other brands' speakers.
 - **ARMv6 means Raspberry Pi OS only, never Debian `armhf`.** Debian's `armhf`
-  packages are ARMv7 and crash on a Zero. Build on Raspberry Pi OS, or copy
-  binaries from another Zero W on the same Raspberry Pi OS release.
+  packages are ARMv7 and crash on a Zero. The apt repository is built for
+  Raspberry Pi OS trixie on ARMv6.
 - **The Zero W is 2.4 GHz WiFi only.** It cannot see a 5 GHz-only SSID; a weak
   or busy 2.4 GHz link is the usual cause of stutter.
 - **Preemption is restart-based.** Starting a stream stops the other service
@@ -55,7 +59,7 @@ predictably on one core.
 - **Updates are opt-in.** A device-side agent can apply apt and `multiroom-*`
   upgrades in a scheduled maintenance boot (channels `stable`/`canary`); with
   the default `UPDATE_CHANNEL=off` component upgrades stay manual and
-  canary-first, as in [`docs/updates.md`](docs/updates.md).
+  canary-first.
 
 ## 2. Image the SD card
 
@@ -132,19 +136,59 @@ amixer -c Device sset Speaker 70%
 ```
 
 If it is silent, run `alsamixer -c Device`, unmute with `m`, and raise the
-level. `setup.sh` later applies `DAC_VOLUME` and stores it with `alsactl`.
+level. `multiroom-configure` applies `DAC_VOLUME` and stores it with `alsactl`.
 
-## 5. Configure the endpoint
+## 5. Install the package
 
-On the workstation, in the repo root:
+The package is served from the signed apt repository described in
+[`docs/apt.md`](docs/apt.md). The deb822 format below is the same as the
+[apt repository README](https://gitpages.morgeweb.com/multiroom-audio-apt/).
+
+On the workstation, copy the archive's public key to the Pi:
 
 ```bash
-cp config/endpoint.env.example config/endpoint.env
-$EDITOR config/endpoint.env
+scp config/multiroom-archive.gpg <ssh-host>:/tmp/
 ```
 
-`config/endpoint.env` is gitignored. Values are shell syntax: quote anything
-containing spaces, and leave a value empty to use its default.
+On the Pi, trust the key and add the `stable` suite:
+
+```bash
+sudo install -d -m 755 /usr/share/keyrings
+sudo install -m 644 /tmp/multiroom-archive.gpg \
+  /usr/share/keyrings/multiroom-archive.gpg
+
+sudo tee /etc/apt/sources.list.d/multiroom.sources >/dev/null <<'EOF'
+Types: deb
+URIs: https://gitpages.morgeweb.com/multiroom-audio-apt/
+Suites: stable
+Components: main
+Signed-By: /usr/share/keyrings/multiroom-archive.gpg
+EOF
+
+sudo apt update
+sudo apt install multiroom-endpoint
+```
+
+Do **not** add an `Architectures:` line. The Release file lists
+`Architectures: armhf all`, so apt fetches the ARMv6 binaries and the
+architecture-independent endpoint package from the same suite.
+
+`multiroom-endpoint` depends on `multiroom-nqptp`, `multiroom-shairport-sync`
+and `multiroom-librespot`, so apt installs all four. Use `Suites: canary` on
+the bench endpoint if you want to test releases first.
+
+## 6. Configure the endpoint
+
+Per-device configuration lives **only** in `/etc/multiroom/endpoint.env`. The
+package creates it on first install from
+`/usr/share/multiroom/endpoint.env.example` and never overwrites it.
+
+```bash
+sudoedit /etc/multiroom/endpoint.env
+```
+
+Values are shell syntax: quote anything containing spaces, and leave a value
+empty to use its default.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -153,36 +197,102 @@ containing spaces, and leave a value empty to use its default.
 | `DAC_MIXER` | `Speaker` | ALSA mixer control from `amixer scontrols` |
 | `DAC_VOLUME` | `70` | DAC hardware volume in percent |
 | `SPOTIFY_BITRATE` | `160` | Spotify bitrate in kbit/s: 96, 160 or 320 |
-| `LIBRESPOT_VERSION` | `0.8.0` | librespot git tag to build (`v$LIBRESPOT_VERSION`) |
-| `LIBRESPOT_BIN` | empty | Path on the Pi to a prebuilt librespot; skips the build |
-| `BOOT_TRIM` | `yes` | Run `config/boot-trim.sh`; `no` leaves boot services alone |
+| `BOOT_TRIM` | `yes` | Run `boot-trim.sh`; `no` leaves boot services alone |
 | `UPDATE_CHANNEL` | `off` | Update channel: `off`, `stable` or `canary`; see [`docs/device-updates.md`](docs/device-updates.md) |
 | `UPDATE_WINDOW_HOUR` | `3` | Local hour (0-23) of the daily update check |
 | `AUTO_OS_UPDATES` | `yes` | Also apply Raspberry Pi OS packages, not only `multiroom-*` |
-| `APT_REPO_URL` | empty | Signed apt repository URL; empty leaves updates uninstalled |
-| `APT_KEYRING` | `config/multiroom-archive.gpg` | Repository public keyring path |
+| `APT_REPO_URL` | the project repository | Signed apt repository URL |
+| `APT_KEYRING` | `/usr/share/multiroom/multiroom-archive.gpg` | Repository public keyring |
+| `LIBRESPOT_VERSION` | `0.8.0` | Source builds only; the package ignores it |
+| `LIBRESPOT_BIN` | empty | Source builds only; the package ignores it |
 
-Files in `config/` are templates. `setup.sh` renders them with `sed` into
-`/etc`, `/usr/local/bin` and the systemd unit directories. Edit the templates
-and `endpoint.env`, never the installed copies.
-
-## 6. Provision from the workstation
+Then render and apply the configuration:
 
 ```bash
+sudo multiroom-configure
+```
+
+It writes `/etc/asound.conf`, `/etc/shairport-sync.conf`,
+`/etc/systemd/system/librespot.service`, the update timer and
+`/etc/multiroom/update.env`; applies the DAC volume; creates the `librespot`
+user and cache; optionally runs `boot-trim.sh` and `zero-tuning.sh`; and
+enables/restarts the audio units. It never enables the read-only root. Re-run
+it after every change to `endpoint.env`; it is idempotent.
+
+Set `UPDATE_CHANNEL=stable` or `canary` if you want the device-side update
+agent. `multiroom-configure` then installs the apt source and keyring and
+enables the daily timer; with `off` it removes the source again. Re-running
+the command after setting the channel restores it.
+
+## 7. Verify
+
+```bash
+systemctl is-active nqptp shairport-sync librespot
+```
+
+`systemctl is-active` with several units returns success if **any** is active,
+so read all three lines (or check each unit separately). Browse mDNS (install
+`avahi-utils` once) or use `dns-sd -B` on a Mac:
+
+```bash
+avahi-browse -rt _airplay._tcp
+avahi-browse -rt _spotify-connect._tcp
+```
+
+Then test with real clients:
+
+1. **AirPlay:** open the AirPlay picker on an iPhone or Mac, choose
+   `<DEVICE_NAME>`, and play 10 seconds.
+2. **Spotify:** pick `<DEVICE_NAME>` in the Spotify app's device list and play
+   10 seconds.
+3. **Multiroom:** add the endpoint to an AirPlay 2 group with another speaker;
+   both rooms should play in sync.
+4. **Preemption:** start AirPlay, then Spotify. AirPlay should drop and Spotify
+   play. Repeat in the other order.
+5. **Boot chime:** `sudo reboot` and listen. The chime plays about 100 seconds
+   after power-up; a low double beep means the services were not all up within
+   3 minutes.
+
+## 8. Add more Pis
+
+Flash and first-boot each new Pi the same way, with its own hostname. Then
+repeat section 5 and set `DEVICE_NAME` in `/etc/multiroom/endpoint.env` before
+running `sudo multiroom-configure`. Nothing is compiled on the new Pi and no
+repo checkout is needed.
+
+Do not copy binaries from a Zero 2 W (arm64), a different OS release, or
+Debian. The apt repository is built for the original Zero W.
+
+## 9. Development / no apt access
+
+Use this path only when you cannot use the apt repository (offline development,
+a fork, or changing the audio build itself). It builds nqptp, shairport-sync
+and librespot natively on the Pi and then runs the same
+`multiroom-configure`.
+
+```bash
+cp config/endpoint.env.example config/endpoint.env
+$EDITOR config/endpoint.env
 scripts/provision.sh <ssh-host>
 ```
 
-This rsyncs the repo (without `.git`) to `~/multiroom-audio` on the Pi and runs
-`./scripts/setup.sh all`: first `base` (configs, users, units, librespot), then
-`build` (nqptp and shairport-sync from source). The build is native on purpose.
+`provision.sh` rsyncs the repo (without `.git`) to `~/multiroom-audio` on the
+Pi and runs `./scripts/setup.sh all`: first `base` (scripts, units, users,
+librespot), then `build` (nqptp and shairport-sync from source). The build is
+native on purpose.
 
-Realistic durations on a Zero W: 40–60 minutes for nqptp + shairport-sync, about
-1 hour for librespot, roughly 2 hours for one full run.
+`config/endpoint.env` is gitignored and is the source of truth for this path;
+`setup.sh` passes it to `multiroom-configure`. The installed command keeps
+working later, but reads `/etc/multiroom/endpoint.env`, which this path does
+not create.
+
+Realistic durations on a Zero W: 40–60 minutes for nqptp + shairport-sync,
+about 1 hour for librespot, roughly 2 hours for one full run.
 
 Run the phases separately so a failure does not force both again:
 
 ```bash
-scripts/provision.sh <ssh-host> base    # configs + librespot
+scripts/provision.sh <ssh-host> base    # scripts, units, config, librespot
 scripts/provision.sh <ssh-host> build   # nqptp + shairport-sync
 ```
 
@@ -225,57 +335,7 @@ free -h
 `man 5 swap.conf` on the Pi documents the keys. Build only one endpoint at a
 time; two simultaneous librespot builds will not fit.
 
-## 7. Verify
-
-```bash
-systemctl is-active nqptp shairport-sync librespot
-```
-
-`systemctl is-active` with several units returns success if **any** is active,
-so read all three lines (or check each unit separately). Browse mDNS (install
-`avahi-utils` once) or use `dns-sd -B` on a Mac:
-
-```bash
-avahi-browse -rt _airplay._tcp
-avahi-browse -rt _spotify-connect._tcp
-```
-
-Then test with real clients:
-
-1. **AirPlay:** open the AirPlay picker on an iPhone or Mac, choose
-   `<DEVICE_NAME>`, and play 10 seconds.
-2. **Spotify:** pick `<DEVICE_NAME>` in the Spotify app's device list and play
-   10 seconds.
-3. **Multiroom:** add the endpoint to an AirPlay 2 group with another speaker;
-   both rooms should play in sync.
-4. **Preemption:** start AirPlay, then Spotify. AirPlay should drop and Spotify
-   play. Repeat in the other order.
-5. **Boot chime:** `sudo reboot` and listen. The chime plays about 100 seconds
-   after power-up; a low double beep means the services were not all up within
-   3 minutes.
-
-## 8. Add more Pis
-
-Flash and first-boot each new Pi the same way, with its own hostname.
-
-1. Give the device a unique name, then copy the binaries from a Pi that is
-   already built (same OS and architecture, so no compile on the target):
-
-   ```bash
-   cp config/endpoint.env.example config/endpoint.env
-   $EDITOR config/endpoint.env    # DEVICE_NAME, and DAC values if different
-   scripts/clone-binaries.sh <src> <dst>
-   ```
-
-2. The script copies `librespot`, `shairport-sync`, `nqptp` and their units,
-   then runs `provision.sh base` on the target.
-
-The source must run the same `LIBRESPOT_VERSION`; otherwise `setup.sh base`
-rebuilds librespot. Do not copy from a Zero 2 W (arm64), a different OS
-release, or Debian. `provision.sh` copies the current `endpoint.env`, so edit
-it for each device.
-
-## 9. Powering from a battery and boot time
+## 10. Powering from a battery and boot time
 
 A Zero W with a USB DAC draws roughly 150–250 mA average, with peaks at boot
 and during WiFi activity. Use a regulated 5 V source good for at least 1 A and
@@ -292,8 +352,11 @@ Unclean power loss can corrupt the SD card, so run the endpoint with a read-only
 
 ### Read-only root (survives pulling the plug)
 
+The package installs `readonly-root.sh` in `/usr/local/bin`:
+
 ```bash
-scp scripts/readonly-root.sh <ssh-host>:/tmp/ && ssh <ssh-host> 'sudo sh /tmp/readonly-root.sh on' && ssh <ssh-host> sudo reboot
+sudo readonly-root.sh on
+sudo reboot
 ```
 
 Uses the Raspberry Pi OS overlay (`overlayroot`, `overlayroot=tmpfs` in `cmdline.txt`): the SD card is mounted
@@ -306,34 +369,60 @@ What this means in practice:
   Playback does not resume after a power cut; re-select the device in the app.
 - The DAC volume, WiFi profile and installed software live on the SD card and survive.
 - `systemd-remount-fs` logs a failure at boot; this is harmless with an overlay root.
-- To update or re-provision: `readonly-root.sh off`, reboot, do the work, `on`, reboot. `setup.sh` and
-  `provision.sh` refuse to run against an overlay root so changes cannot silently vanish.
+- To update or re-provision: `readonly-root.sh off`, reboot, do the work, `on`, reboot. `multiroom-configure`
+  and `setup.sh` refuse to run against an overlay root so changes cannot silently vanish.
+- The update agent manages the overlay by itself: it switches it off for the maintenance boot and back on when done.
 
 ### Boot time
 
 On a Zero W the chime plays about 75 s after power-up (kernel 12 s, SD card ~15 s, NetworkManager ~25 s).
-Measured on one Zero W: 2:03 untouched -> 1:41 with `config/boot-trim.sh` (run by `setup.sh`, skip with
+Measured on one Zero W: 2:03 untouched -> 1:41 with `boot-trim.sh` (run by `multiroom-configure`, skip with
 `BOOT_TRIM=no`; disables cloud-init and unused services) -> 1:14 after converting the WiFi profile.
 
 Imager stores the WiFi profile as a netplan file, and `netplan generate` costs ~12 s per run on a Zero.
-`scripts/wifi-to-keyfile.sh` (run on the Pi as root) copies the generated profile to a native NetworkManager
-keyfile without printing the password; reboot, confirm `nmcli -t -f NAME,DEVICE connection show --active`
-shows `wifi:wlan0`, then run it again with `--finish` to move the netplan file aside (it is kept in
-`/root/netplan-backup`). Do this once, by hand, with an SD-card reader within reach. Do not mask the netplan
-generator or remove `netplan.io` (it takes NetworkManager with it).
+`wifi-to-keyfile.sh` (installed in `/usr/local/bin`; run on the Pi as root) copies the generated profile to a
+native NetworkManager keyfile without printing the password; reboot, confirm
+`nmcli -t -f NAME,DEVICE connection show --active` shows `wifi:wlan0`, then run it again with `--finish` to
+move the netplan file aside (it is kept in `/root/netplan-backup`). Do this once, by hand, with an SD-card
+reader within reach. Do not mask the netplan generator or remove `netplan.io` (it takes NetworkManager with it).
 
-## 10. Troubleshooting
+## 11. Troubleshooting
 
 | Symptom | What to check |
 |---|---|
-| No sound | Wrong `DAC_CARD` or `DAC_MIXER`: `aplay -l`, `cat /proc/asound/cards`, `amixer -c <card> scontrols`. Volume low or muted: raise `DAC_VOLUME`, run `alsamixer -c <card>`, re-run `setup.sh base`. Test directly with `speaker-test -D plughw:<card>,0 -t sine -f 440 -c 2 -l 1`. |
+| No sound | Wrong `DAC_CARD` or `DAC_MIXER`: `aplay -l`, `cat /proc/asound/cards`, `amixer -c <card> scontrols`. Volume low or muted: raise `DAC_VOLUME`, run `alsamixer -c <card>`, re-run `sudo multiroom-configure`. Test directly with `speaker-test -D plughw:<card>,0 -t sine -f 440 -c 2 -l 1`. |
 | Not visible in Spotify/AirPlay | mDNS: `avahi-browse -rt _airplay._tcp` / `_spotify-connect._tcp`. Client and Pi must be on the same subnet; guest WiFi and client isolation block multicast. |
+| `multiroom-configure` refuses to run | The root is an overlay. Run `sudo readonly-root.sh off`, reboot, configure, then `sudo readonly-root.sh on`, reboot. |
+| Package install has no audio | Check `dpkg -l 'multiroom-*'`, `systemctl status nqptp shairport-sync librespot`, and `journalctl -u librespot -u shairport-sync -b`. |
 | Stutter | Throttled? `vcgencmd get_throttled` (want `0x0`). Weak 2.4 GHz signal: `nmcli device wifi` or `iwconfig`; move the Pi or the AP. |
-| OOM during build | `free -h`, `dmesg | grep -i oom`. Enlarge swap via `/etc/rpi/swap.conf.d/`, reboot, build one endpoint at a time. |
-| Name collision | Two devices share `DEVICE_NAME`. Give each its own name and re-run `setup.sh base`. |
+| OOM during a source build | `free -h`, `dmesg | grep -i oom`. Enlarge swap via `/etc/rpi/swap.conf.d/`, reboot, build one endpoint at a time. |
+| Name collision | Two devices share `DEVICE_NAME`. Give each its own name and re-run `sudo multiroom-configure`. |
 | Preemption not working | Check `/run/multiroom/owner` permissions (`0775 root:audio` directory, `0664` file), `sudo -l -U librespot`, and `journalctl -u shairport-sync -u librespot`. |
 
-## 11. Updating
+## 12. Updating
+
+The apt repository is the normal update path. CI publishes `canary` on every
+build and promotes to `stable` after a soak; see [`docs/apt.md`](docs/apt.md).
+
+```bash
+sudo apt update
+sudo apt install --only-upgrade 'multiroom-*'
+sudo multiroom-configure   # only needed when a template or the env file changed
+```
+
+The endpoint package is architecture-independent and is published and
+promoted together with the three compiled programs.
+
+### Automatic updates on the device
+
+With `UPDATE_CHANNEL=stable` or `canary` in `/etc/multiroom/endpoint.env` and
+`sudo multiroom-configure`, the daily timer upgrades packages in a writable
+maintenance boot and health-checks the endpoint before putting the overlay
+back. The agent also upgrades `multiroom-endpoint`. The default is `off`. See
+[`docs/device-updates.md`](docs/device-updates.md) for the flow, the files
+under `/boot/firmware`, and the rollback limits.
+
+### Development source updates
 
 Pins are `LIBRESPOT_VERSION` in `config/endpoint.env` and `NQPTP_REF` /
 `SHAIRPORT_REF` in `scripts/setup.sh`. Check them against upstream:
@@ -344,17 +433,7 @@ scripts/check-updates.sh
 
 Exit status is `0` current, `1` something behind, `2` check failed. It never
 clones, builds or installs. Rebuild and roll back safely, canary-first, as
-described in [`docs/updates.md`](docs/updates.md). OS security updates can be
-automated; the audio stack is upgraded by hand, one endpoint first.
-
-### Updating from the apt repository
-
-CI publishes the debs to a public apt repository: `canary` on every build,
-`stable` after a soak (three days by default) and a manual `hold` check. Point
-a device at the suite in `/etc/apt/sources.list.d/multiroom-audio.sources` and
-use `apt update && apt install multiroom-nqptp multiroom-shairport-sync
-multiroom-librespot`. The layout, the deb822 example, blocking a promotion and
-key rotation are in [`docs/apt.md`](docs/apt.md).
+described in [`docs/updates.md`](docs/updates.md).
 
 ### Updating an endpoint from CI artifacts
 
@@ -373,15 +452,7 @@ overlay only after a success. Needs `gh` (logged in) unless `--debs` is given,
 SSH key authentication, and `sudo` on the Pi. Run it on one endpoint, listen,
 then the others.
 
-### Automatic updates on the device
-
-With `UPDATE_CHANNEL=stable` or `canary` and `APT_REPO_URL` set, `setup.sh`
-also installs a daily check that upgrades packages in a writable maintenance
-boot and health-checks the endpoint before putting the overlay back. The
-default is `off`. See [`docs/device-updates.md`](docs/device-updates.md) for the
-flow, the files under `/boot/firmware`, and the rollback limits.
-
-## 12. Security and secrets
+## 13. Security and secrets
 
 Tracked files must never contain real deployment values. `.gitignore` covers
 `config/endpoint.env`, `.env*`, `*.local`, `*.pem`, `id_*`, `devices*.md` and
@@ -395,7 +466,8 @@ scripts/check-public.sh
 
 It flags private IPv4 addresses; WiFi network-name, pre-shared-key and
 password assignments; credential assignments; provider tokens; private-key
-headers; and `.local` hostnames other than `<hostname>.local`.
+headers; and `.local` hostnames other than `<hostname>.local`. The same checks
+run on the contents of the endpoint deb in CI.
 
 Never commit WiFi SSID/password or WPA pre-shared keys, SSH private keys,
 `~/.ssh/config` or `known_hosts`, real hostnames or LAN addresses, per-device

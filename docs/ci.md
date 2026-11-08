@@ -1,13 +1,14 @@
 # CI — building the .deb packages
 
-`.github/workflows/build-debs.yml` builds the three endpoint packages on x86
+`.github/workflows/build-debs.yml` builds the four endpoint packages on x86
 GitHub runners so a Pi Zero W never runs a compiler:
 
-| Package | Contents |
-|---|---|
-| `multiroom-nqptp` | `/usr/local/bin/nqptp`, upstream systemd unit |
-| `multiroom-shairport-sync` | `/usr/local/bin/shairport-sync`, upstream systemd unit |
-| `multiroom-librespot` | `/usr/local/bin/librespot` |
+| Package | Arch | Contents |
+|---|---|---|
+| `multiroom-nqptp` | armhf | `/usr/local/bin/nqptp`, upstream systemd unit |
+| `multiroom-shairport-sync` | armhf | `/usr/local/bin/shairport-sync`, upstream systemd unit |
+| `multiroom-librespot` | armhf | `/usr/local/bin/librespot` |
+| `multiroom-endpoint` | all | helper scripts, chimes, static units, sudoers/tmpfiles, config templates, apt key, `multiroom-configure` |
 
 Versions and configure flags are not duplicated in the workflow: everything is
 read from `scripts/setup.sh` and `config/endpoint.env` (falling back to
@@ -41,14 +42,21 @@ nqptp/shairport-sync smoke test also asserts `readelf -A` reports
   pass the input-based ARMv6 policy and run under QEMU. Marked
   `continue-on-error: true`: a Rust cross-build failure must not block the C
   packages.
+- **endpoint** — runs on `ubuntu-24.04` with no rootfs and no qemu. It builds
+  `multiroom-endpoint_<VERSION>-<run>_all.deb` with
+  `scripts/build-endpoint-deb.sh`, then lints it: `dpkg-deb -I` and
+  `dpkg-deb -c`, `bash -n` on the maintainer scripts and every shell script
+  extracted with `dpkg-deb -x`, and a scan that fails if any file contains the
+  private string or a private IPv4 address. The artifact is `debs-endpoint`.
 - **release** — on a `v*` tag, attaches every built `.deb` to the GitHub
   Release.
 - **publish** — publishes the built debs to the `canary` suite of the apt
   repository on a default-branch push, a `v*` tag, or a manual run with
-  `publish=true`. It needs `audio` to have succeeded; a failed `librespot`
-  only means that package is left out. The deploy key and signing key setup,
-  the push retry and the post-publish verification are described in
-  [`apt.md`](apt.md).
+  `publish=true`. It needs `audio` and `endpoint` to have succeeded; a failed
+  `librespot` only means that package is left out. The endpoint deb is
+  architecture-independent and goes to `binary-all`. The deploy key and
+  signing key setup, the push retry and the post-publish verification are
+  described in [`apt.md`](apt.md).
 
 ## librespot: keeping the binary safe on ARMv6
 
@@ -148,7 +156,7 @@ a real host). Nothing is enabled or started automatically.
 gh workflow run build-debs.yml
 gh run list --workflow build-debs.yml
 gh run watch <run-id>
-gh run download <run-id> -D ci-debs     # artifacts debs-audio, debs-librespot
+gh run download <run-id> -D ci-debs     # debs-audio, debs-librespot, debs-endpoint
 ```
 
 A tag push runs it too, attaches the debs to the GitHub Release and publishes
@@ -158,9 +166,10 @@ them to the apt `canary` suite:
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-Every deb version is `<upstream>-<GITHUB_RUN_NUMBER>` (for example
-`5.6.2-57`). Local builds made with `scripts/package-binaries.sh` use
-`<upstream>-0local`.
+Every compiled deb version is `<upstream>-<GITHUB_RUN_NUMBER>` (for example
+`5.6.2-57`). `multiroom-endpoint` uses the top-level `VERSION` file, so it is
+`<major.minor>-<GITHUB_RUN_NUMBER>` (for example `1.0-57`). Local builds use
+`-0local`.
 
 If `build-deps.txt` is unchanged but the Raspbian repository has moved on and
 you need a fresh rootfs, dispatch with a new cache epoch:
@@ -210,16 +219,16 @@ librespot ARMv6 policy — install and play audio):
 
 ```bash
 sudo dpkg -i multiroom-*.deb
-./scripts/setup.sh base     # renders the configs/units, skips the librespot build
+sudo multiroom-configure     # from multiroom-endpoint; uses /etc/multiroom/endpoint.env
 shairport-sync -V
 librespot --version
 sudo systemctl restart nqptp shairport-sync librespot
 # then play audio to the canary over AirPlay and listen
 ```
 
-`setup.sh base` sees the installed `librespot` version, so it does not compile.
-The librespot .deb deliberately contains only the binary: its unit is a
-per-device template rendered by `setup.sh`. `Conflicts/Replaces:
+`multiroom-endpoint` installs the config templates and the configure command;
+its postinst seeds `/etc/multiroom/endpoint.env` and renders the units. The
+librespot .deb deliberately contains only the binary. `Conflicts/Replaces:
 shairport-sync` means the distro package, if present, is removed by this
 install.
 

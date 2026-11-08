@@ -1,6 +1,6 @@
 # The apt repository
 
-CI builds the three `multiroom-*` debs and publishes them to a separate,
+CI builds the four `multiroom-*` debs and publishes them to a separate,
 public repository: [`petekaik/multiroom-audio-apt`](https://github.com/petekaik/multiroom-audio-apt),
 served by GitHub Pages. It is stateless: no `reprepro`, no database, just
 files and a plain-text suite list, so a publish is a normal commit.
@@ -11,6 +11,7 @@ files and a plain-text suite list, so a publish is a normal commit.
 pool/main/m/multiroom-nqptp/multiroom-nqptp_1.2.9-57_armhf.deb
 pool/main/m/multiroom-shairport-sync/multiroom-shairport-sync_5.6.2-57_armhf.deb
 pool/main/m/multiroom-librespot/multiroom-librespot_0.8.0-57_armhf.deb
+pool/main/m/multiroom-endpoint/multiroom-endpoint_1.0-57_all.deb
 suites/canary.txt
 suites/stable.txt
 dists/canary/Release
@@ -18,6 +19,8 @@ dists/canary/InRelease
 dists/canary/Release.gpg
 dists/canary/main/binary-armhf/Packages
 dists/canary/main/binary-armhf/Packages.gz
+dists/canary/main/binary-all/Packages
+dists/canary/main/binary-all/Packages.gz
 dists/stable/...
 ```
 
@@ -26,15 +29,17 @@ dists/stable/...
   `<repo-relative filename><TAB><ISO8601 published-at>`. A suite holds one
   version of each package.
 - `dists/<suite>/` is generated from the suite file. `Release` carries
-  `Origin`, `Label`, `Suite`, `Codename`, `Architectures: armhf`,
+  `Origin`, `Label`, `Suite`, `Codename`, `Architectures: armhf all`,
   `Components: main`, `Date` and the file hashes. There is deliberately **no
   `Valid-Until`**: an endpoint can be offline for months.
 - `InRelease` is the clearsigned `Release`; `Release.gpg` is a detached armored
   signature. Both are made with the key whose public half is committed as
   `config/multiroom-archive.gpg`.
-
-Only `armhf` is published, because the target is Raspberry Pi OS trixie 32-bit
-on an ARMv6 Zero W. There are no source packages.
+- The compiled packages are `armhf` because the target is Raspberry Pi OS
+  trixie 32-bit on an ARMv6 Zero W. `multiroom-endpoint` is pure shell and
+  config, so it is `Architecture: all` and lives in `binary-all`. Both indices
+  are generated from the same suite file; `apt-ftparchive` output is split on
+  the `Architecture` field. There are no source packages.
 
 ## Suites and versioning
 
@@ -43,15 +48,18 @@ on an ARMv6 Zero W. There are no source packages.
 | `canary` | every publish | the bench endpoint |
 | `stable` | by promotion | the other endpoints |
 
-A deb version is `<upstream>-<GITHUB_RUN_NUMBER>`, for example `5.6.2-57` or
-`0.8.0-57`. The run number makes every CI build strictly newer than the last,
-which is what apt needs. Local builds (`scripts/package-binaries.sh`) use
-`<upstream>-0local`, which sorts below every CI version and is never published
-by CI. The upstream version stays readable through `packaging/pins.sh`:
+A compiled deb version is `<upstream>-<GITHUB_RUN_NUMBER>`, for example
+`5.6.2-57` or `0.8.0-57`. `multiroom-endpoint` uses the top-level `VERSION`
+file instead, so its version is `<major.minor>-<GITHUB_RUN_NUMBER>`, for
+example `1.0-57`. The run number makes every CI build strictly newer than the
+last, which is what apt needs. Local builds use `-0local`, which sorts below
+every CI version and is never published by CI. Versions stay readable through
+`packaging/pins.sh`:
 
 ```bash
 packaging/pins.sh shairport-ref        # 5.6.2
 packaging/pins.sh deb-version shairport-sync   # 5.6.2-57 in CI, 5.6.2-0local locally
+packaging/pins.sh deb-version endpoint         # 1.0-57 in CI, 1.0-0local locally
 ```
 
 `scripts/apt-publish.sh` refuses to replace a suite entry with an equal or
@@ -69,9 +77,9 @@ of these hold:
 - a manual run with `publish=true`.
 
 It never runs on a pull request or another branch. The job downloads the
-`debs-audio` artifact and, when the librespot job succeeded, `debs-librespot`.
-A failed librespot build does not stop the C packages from being published; a
-failed audio job does.
+`debs-audio` and `debs-endpoint` artifacts and, when the librespot job
+succeeded, `debs-librespot`. A failed librespot build does not stop the other
+packages from being published; a failed audio or endpoint job does.
 
 The job clones the apt repository over SSH with the `APT_DEPLOY_KEY` secret,
 runs
@@ -132,23 +140,29 @@ In short, copy the public key from this repository and add a source:
 ```bash
 sudo install -d -m 755 /usr/share/keyrings
 sudo install -m 644 config/multiroom-archive.gpg \
-  /usr/share/keyrings/multiroom-audio-archive-keyring.gpg
+  /usr/share/keyrings/multiroom-archive.gpg
 
-sudo tee /etc/apt/sources.list.d/multiroom-audio.sources >/dev/null <<'EOF'
+sudo tee /etc/apt/sources.list.d/multiroom.sources >/dev/null <<'EOF'
 Types: deb
 URIs: https://gitpages.morgeweb.com/multiroom-audio-apt/
 Suites: stable
 Components: main
-Architectures: armhf
-Signed-By: /usr/share/keyrings/multiroom-audio-archive-keyring.gpg
+Signed-By: /usr/share/keyrings/multiroom-archive.gpg
 EOF
 
 sudo apt update
-sudo apt install multiroom-nqptp multiroom-shairport-sync multiroom-librespot
+sudo apt install multiroom-endpoint
 ```
 
-Use `Suites: canary` on the bench endpoint. `scripts/setup.sh base` still
-renders the per-device units and config; the debs only install the binaries.
+Do not add `Architectures: armhf`: the Release lists `armhf all`, and apt
+fetches `binary-all` for the architecture-independent endpoint package on its
+own. Use `Suites: canary` on the bench endpoint.
+
+`multiroom-endpoint` depends on the three compiled packages, so this one
+command installs the whole endpoint. It then renders the per-device config;
+edit `/etc/multiroom/endpoint.env` and run `sudo multiroom-configure`. The
+development path (`scripts/setup.sh base`) renders the same files through the
+same command.
 
 To hold a device on one suite, keep its `.sources` file pointed at that suite.
 Do not add both suites: apt would pick the highest version from either.
@@ -162,9 +176,10 @@ scripts/apt-verify.sh https://gitpages.morgeweb.com/multiroom-audio-apt canary
 ```
 
 The script downloads `InRelease`, verifies it with `gpgv` against
-`config/multiroom-archive.gpg`, checks `Packages.gz` against the SHA256 in the
-signed text, then HEADs every listed `Filename` and checks its SHA256. Any
-failure exits nonzero. It can be run from a workstation too:
+`config/multiroom-archive.gpg`, checks each `Packages.gz` listed in the signed
+text (`binary-armhf` and, when present, `binary-all`) against its SHA256, then
+HEADs every listed `Filename` and checks its SHA256. Any failure exits nonzero.
+It can be run from a workstation too:
 
 ```bash
 . scripts/apt-lib.sh
@@ -212,5 +227,6 @@ The current signing key is RSA 3072, no passphrase, fingerprint
 | `scripts/apt-publish.sh` | publish debs to one suite |
 | `scripts/apt-promote.sh` | copy eligible canary entries to stable |
 | `scripts/apt-verify.sh` | verify a served suite over https |
+| `scripts/build-endpoint-deb.sh` | build the arch:all endpoint deb locally |
 | `.github/workflows/build-debs.yml` | build and publish canary |
 | `.github/workflows/promote-stable.yml` | daily soak and promotion |
