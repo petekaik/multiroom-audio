@@ -142,15 +142,11 @@ say "packages:$pkg_names"
 
 # ---------------------------------------------------------------- versions
 
-versions() {
+versions() { # installed multiroom-* package versions (nqptp has no --version flag)
   ssh -o ConnectTimeout=10 "$host" 'sh -s' <<'EOF'
 for b in librespot shairport-sync nqptp; do
-  case $b in
-    librespot) v=$(/usr/local/bin/librespot --version 2>/dev/null | awk 'NR==1{print $2}') ;;
-    shairport-sync) v=$(/usr/local/bin/shairport-sync -V 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1) ;;
-    nqptp) v=$(timeout 5 /usr/local/bin/nqptp --version 2>/dev/null | awk 'NR==1{print $NF}') ;;
-  esac
-  printf '%s=%s\n' "$b" "${v:-?}"
+  v=$(dpkg-query -W -f='${Version}' "multiroom-$b" 2>/dev/null || true)
+  printf '%s=%s\n' "$b" "${v:-not-packaged}"
 done
 EOF
 }
@@ -247,7 +243,7 @@ restore() {
 }
 
 echo "installing: $*"
-if ! sudo apt-get install -y "$@"; then
+if ! sudo apt-get install -y --reinstall "$@"; then
   echo "FAIL: apt-get install failed"
   restore
   exit 1
