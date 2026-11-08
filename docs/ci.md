@@ -24,8 +24,9 @@ builds through `qemu-user-static`, and caches the tarball keyed on a hash of
 `packaging/build-deps.txt`.
 
 Every armhf process is executed with `QEMU_CPU=arm1176`, so a non-ARMv6
-instruction faults the build instead of failing later on a device. The smoke
-test also asserts `readelf -A` reports `Tag_CPU_arch: v6`.
+instruction faults the build instead of failing later on a device. The
+nqptp/shairport-sync smoke test also asserts `readelf -A` reports
+`Tag_CPU_arch: v6`; librespot uses the input-based policy described below.
 
 ## Jobs
 
@@ -37,12 +38,13 @@ test also asserts `readelf -A` reports `Tag_CPU_arch: v6`.
 - **librespot** — cross-compiles librespot for
   `arm-unknown-linux-gnueabihf`. Rust runs on the host; C and the final link
   run through the Raspbian chroot's native gcc (see below). The binary must
-  pass the ARMv6 check and run under QEMU. Marked `continue-on-error: true`: a
-  Rust cross-build failure must not block the C packages.
+  pass the input-based ARMv6 policy and run under QEMU. Marked
+  `continue-on-error: true`: a Rust cross-build failure must not block the C
+  packages.
 - **release** — on a `v*` tag, attaches every built `.deb` to the GitHub
   Release.
 
-## librespot: keeping the binary genuinely ARMv6
+## librespot: keeping the binary safe on ARMv6
 
 The first CI run cross-compiled with Ubuntu's `arm-linux-gnueabihf-gcc`, with
 `--sysroot` pointing at the Raspbian rootfs. It built and linked, but
@@ -76,19 +78,57 @@ driver:
 
 The `audio` job already compiles nqptp and shairport-sync with this same
 native chroot gcc and its `readelf -A` check passes as v6, which confirms the
-rootfs's crt objects and `libgcc.a` are ARMv6. The librespot change reuses that
+rootfs's crt objects and `libgcc.a` are ARMv6. The librespot build reuses that
 known-good path instead of the host cross linker driver.
 
-`Verify ARMv6` accepts only `Tag_CPU_arch: v6`, `v6K` or `v6KZ`, prints the full
-`readelf -A` output, and otherwise fails with an explicit "would crash with
-SIGILL on the Pi Zero W" message. A diagnostic step runs on failure
-(`if: failure()`, `continue-on-error: true`): it reads the binary, extracts
-every `.rlib` from the target `deps` directory and the Rust std lib directory,
-extracts `libgcc.a`, and lists the `.o` members whose `Tag_CPU_arch` is not
-v6/v6K/v6KZ (first 40). It also reads the chroot gcc's `crt1.o`, `crti.o`,
-`crtn.o`, `crtbeginS.o` and `crtendS.o` via `gcc -print-file-name=...`. The
-smoke test still runs `librespot --version` inside the chroot under
-`QEMU_CPU=arm1176`.
+### Acceptance policy
+
+The final librespot binary does **not** read `Tag_CPU_arch: v6`, and that is
+expected. `readelf` reports the maximum attribute over every linked input, and
+the ring crate ships ARM assembly objects built for ARMv7 (`Tag_CPU_arch: v7`,
+NEON, Thumb-2). ring selects those paths at run time from the CPU capabilities
+and falls back to its ARMv4/ARMv6 paths otherwise, so they are not executed on
+an ARM1176. The evidence:
+
+- The last CI run's final binary reads `Tag_CPU_arch: v7` with the same ring
+  objects, while every other input — `crt*.o`, `libgcc.a`, other rlib members
+  and std — is ARMv6, confirming the chroot-gcc link works.
+- The only non-ARMv6 inputs are seven ring crate asm objects in a
+  `libring-*.rlib`: `*-armv4-mont-linux32.o`,
+  `*-bsaes-armv7-linux32.o`, `*-chacha-armv4-linux32.o`,
+  `*-ghash-armv4-linux32.o`, `*-sha256-armv4-linux32.o`,
+  `*-sha512-armv4-linux32.o` and `*-vpaes-armv7-linux32.o`.
+- A librespot binary built natively on a real Raspberry Pi Zero W reads
+  `Tag_CPU_arch: v7` with the same ring objects and runs correctly, which is
+  the same reason.
+
+A blanket "must be v6" assertion is therefore wrong for librespot. The
+`Verify ARMv6 (ring runtime dispatch allowed)` step runs
+
+```bash
+packaging/diagnose-arch.sh --allow-ring <binary> <target-release-dir> \
+    <rust-std-lib-dir> <rootfs>
+```
+
+and passes **if and only if** every non-ARMv6 input found by the scan is a
+ring crate asm object whose name matches `(armv4|armv7)-.*linux32\.o` as a
+substring (the names carry an algorithm prefix, e.g.
+`bsaes-armv7-linux32.o`) and that sits inside a `libring-*.rlib`. Every other input — `crt1.o`, `crti.o`,
+`crtn.o`, `crtbeginS.o`, `crtendS.o`, every member of `libgcc.a`, every other
+rlib member and std — must be v6/v6K/v6KZ. Anything else fails with the list
+of offending objects and an explicit "would crash with SIGILL on the Pi Zero
+W" message. On success the script prints
+`accepted: only ring runtime-dispatched asm is ARMv7`.
+
+The same script without `--allow-ring` is the diagnostic step, which still
+runs on any job failure (`if: failure()`, `continue-on-error: true`) and lists
+the offending inputs. The strict `readelf -A` v6 assertion for shairport-sync
+and nqptp is unchanged: those binaries must remain pure v6.
+
+`librespot --version` still runs inside the chroot under `QEMU_CPU=arm1176`
+before packaging, so a binary that uses a non-ARMv6 instruction at startup
+fails the smoke test even if the attribute policy passes. It is mandatory; the
+deb build, artifact upload and release job all run only after it succeeds.
 
 Runtime `Depends:` are computed inside the chroot with `ldd` + `dpkg -S`
 (`packaging/runtime-deps.sh`). Unit files come from the `make install` done by
@@ -154,13 +194,16 @@ Expected differences:
   match.
 - A source rebuild is not byte-reproducible unless `SOURCE_DATE_EPOCH` is set.
 
-To try the CI debs on the canary endpoint:
+To try the CI debs on the canary endpoint (the final acceptance test for the
+librespot ARMv6 policy — install and play audio):
 
 ```bash
 sudo dpkg -i multiroom-*.deb
 ./scripts/setup.sh base     # renders the configs/units, skips the librespot build
 shairport-sync -V
+librespot --version
 sudo systemctl restart nqptp shairport-sync librespot
+# then play audio to the canary over AirPlay and listen
 ```
 
 `setup.sh base` sees the installed `librespot` version, so it does not compile.
@@ -171,12 +214,12 @@ install.
 
 ## Known risks
 
-- **The current librespot fix is untested.** The first run built the C
-  packages but the cross-compiled librespot reported `Tag_CPU_arch: v7`; the
-  chroot-native-gcc approach above is the fix, written from that evidence but
-  not yet exercised in CI. Treat the next run as a debugging session; the new
-  diagnostic step dumps the offending inputs if the attribute is still wrong.
-  The C packages are unaffected.
+- **The final proof is on hardware.** CI verifies the input policy and that
+  `librespot --version` runs under `QEMU_CPU=arm1176`, but QEMU is not an
+  ARM1176. The real acceptance test is installing the CI
+  `multiroom-librespot` deb on the canary Pi Zero W and playing audio (see
+  below). Treat that run as the proof; the policy only makes a regression
+  visible earlier.
 - **Keyring drift.** `make-rootfs.sh` looks for `raspbian-archive-keyring` in
   the pool listings, falling back to a known filename. If both miss, it warns
   and disables GPG verification for the rootfs; fix the URL rather than living
@@ -184,17 +227,17 @@ install.
 - **Cache size.** The rootfs tarball is several hundred MB and lives in the
   Actions cache (10 GB per repository). Delete old entries if the cache
   evicts.
-- **librespot / ARMv6.** The v7 result in the first run came from the Ubuntu
-  cross toolchain's crt/libgcc objects, not from ring; the build now drives the
-  Raspbian chroot's gcc. If the binary is still not v6, the diagnostic step
-  names the offending rlib member or toolchain object. If the QEMU smoke test
-  dies with SIGILL while the attribute reads v6, patch ring's ARM assembly and
-  document it here.
+- **librespot / ARMv6.** The binary deliberately reads `Tag_CPU_arch: v7`
+  because of ring's run-time-dispatched ARM asm; see the acceptance policy
+  above. The diagnostic step names any non-ARMv6 input that is not such asm.
+  If the QEMU smoke test dies with SIGILL, the failing input is not a path ring
+  dispatches around: patch ring's ARM assembly and document it here.
 - **Cross sysroot.** The Rust build now compiles C and links with the Raspbian
   rootfs's own compiler, not the runner's. `PKG_CONFIG_LIBDIR` (not
   `PKG_CONFIG_PATH`) restricts pkg-config to the rootfs, and
   `PKG_CONFIG_SYSROOT_DIR` is unset so its flags are valid inside the chroot.
-  This approach has not been exercised on CI yet (see below).
+  The chroot-gcc link is confirmed by the last CI run: all non-ring inputs are
+  ARMv6.
 - **No versioned `Depends:`.** `ldd` + `dpkg -S` yields package names only. An
   apt upgrade that changes a soname can still break an installed deb; the
   health checks in `docs/updates.md` §3 catch that.
