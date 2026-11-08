@@ -197,6 +197,13 @@ Binary compatibility is per OS/arch. These endpoints are all trixie 32-bit
 ARMv6, so one build runs on all of them. A Pi Zero 2 W (arm64) or a reflashed
 endpoint is a different target — build or package separately.
 
+When the CI debs exist, `bash scripts/update-endpoint.sh <ssh-host>` automates the
+install and the §3 health check for one endpoint (latest successful
+`build-debs` run, or `--run`/`--debs`). It disables the overlay root for the
+update, backs up the installed binaries, restores them on a failed check, and
+re-enables the overlay only after a success. Use it canary-first: one host,
+listen, then the others.
+
 1. Build and deploy to **one** canary endpoint (pick the least-used room), apply
    the §3 health check, then use it for a day: a Spotify session and a grouped
    AirPlay session.

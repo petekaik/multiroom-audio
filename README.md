@@ -340,6 +340,23 @@ clones, builds or installs. Rebuild and roll back safely, canary-first, as
 described in [`docs/updates.md`](docs/updates.md). OS security updates can be
 automated; the audio stack is upgraded by hand, one endpoint first.
 
+### Updating an endpoint
+
+Once CI has built the debs, one command installs them on a Pi, restarts and
+health-checks the three services, and puts the read-only root back:
+
+```bash
+bash scripts/update-endpoint.sh <ssh-host>                  # latest successful CI run
+bash scripts/update-endpoint.sh <ssh-host> --run <run-id>   # a specific run
+bash scripts/update-endpoint.sh <ssh-host> --debs <dir>     # local multiroom-*.deb
+```
+
+It backs the installed binaries up to `~/binaries-backup/<timestamp>/`, restores
+them if the health check fails (leaving the root writable), and re-enables the
+overlay only after a success. Needs `gh` (logged in) unless `--debs` is given,
+SSH key authentication, and `sudo` on the Pi. Run it on one endpoint, listen,
+then the others.
+
 ## 12. Security and secrets
 
 Tracked files must never contain real deployment values. `.gitignore` covers
