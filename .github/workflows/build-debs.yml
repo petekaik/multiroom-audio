@@ -155,8 +155,7 @@ jobs:
 
       # The Raspbian rootfs's own gcc is the compiler and linker driver (see
       # the cross-compile step), so no Ubuntu armhf cross toolchain is needed.
-      # Its crtbeginS.o/crtendS.o/libgcc.a are built for ARMv7 + Thumb-2 and
-      # used to raise the final binary's Tag_CPU_arch from v6 to v7.
+      # Its crtbeginS.o/crtendS.o/libgcc.a are the Raspbian ARMv6 ones.
       - name: Install Rust target and pkg-config
         run: |
           set -euo pipefail
@@ -183,8 +182,10 @@ jobs:
       # Rust itself compiles on the host (fast). Every C/assembly input and the
       # final link go through the Raspbian rootfs's own gcc, run by
       # packaging/with-chroot.sh under QEMU_CPU=arm1176. Its crt*.o, libgcc.a,
-      # libc_nonshared.a and libc are the Raspbian ARMv6 ones, so no ARMv7
-      # object enters the link. Rust's std for this target is ARMv6 too.
+      # libc_nonshared.a and libc are the Raspbian ARMv6 ones. Rust's std for
+      # this target is ARMv6 too. The only ARMv7 inputs are ring's C asm
+      # objects, which ring selects at run time from the CPU capabilities (see
+      # the ARMv6 check below).
       #
       # Earlier experiments with Debian armhf images saw ring segfaults under
       # qemu; that environment was ARMv7. Some older ring versions also emitted
@@ -248,26 +249,24 @@ jobs:
             --no-default-features \
             --features 'rustls-tls-webpki-roots alsa-backend with-avahi'
 
-      # The ELF Tag_CPU_arch is the maximum over every linked input. v6, v6K
-      # and v6KZ are all usable on the Zero W's ARM1176; v7 is not.
-      - name: Verify ARMv6
+      # The ELF Tag_CPU_arch is the maximum over every linked input, so the
+      # final binary reads v7 even though ring is safe: ring's ARM asm includes
+      # NEON paths chosen at run time from the CPU capabilities, and it falls
+      # back on ARMv6. A natively built binary on a real Zero W reads v7 for the
+      # same reason. The policy is therefore input-based: fail unless every
+      # non-v6 input is a ring (armv4|armv7)-*linux32.o inside libring-*.rlib
+      # and everything else (crt*.o, libgcc.a, other rlib members, std) is v6.
+      - name: Verify ARMv6 (ring runtime dispatch allowed)
         env:
           SYSROOT: ${{ github.workspace }}/rootfs
         run: |
           set -euo pipefail
-          bin=$SYSROOT/build/librespot-target/arm-unknown-linux-gnueabihf/release/librespot
-          file "$bin"
-          readelf -A "$bin"
-          arch=$(readelf -A "$bin" | sed -n 's/^ *Tag_CPU_arch: *//p' | head -n1)
-          case ${arch:-none} in
-            v6|v6K|v6KZ)
-              echo "ARMv6 check OK: Tag_CPU_arch: $arch" ;;
-            *)
-              echo "::error file=$bin::librespot is not ARMv6: Tag_CPU_arch: ${arch:-missing} (expected v6, v6K or v6KZ)"
-              echo "The Pi Zero W (ARM1176) would crash with SIGILL on this binary." >&2
-              echo "At least one linked input is ARMv7 or newer; the diagnostic step lists them." >&2
-              exit 1 ;;
-          esac
+          stddir=$(rustc --print target-libdir --target arm-unknown-linux-gnueabihf)
+          bash packaging/diagnose-arch.sh --allow-ring \
+            "$SYSROOT/build/librespot-target/arm-unknown-linux-gnueabihf/release/librespot" \
+            "$SYSROOT/build/librespot-target/arm-unknown-linux-gnueabihf/release" \
+            "$stddir" \
+            "$SYSROOT"
 
       - name: Smoke-test and package librespot
         env:
