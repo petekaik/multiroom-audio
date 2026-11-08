@@ -7,13 +7,18 @@
 #   pool/main/<first-letter>/<package>/<file>.deb
 #   suites/<suite>.txt    <repo-relative filename><TAB><ISO8601 published-at>
 #   dists/<suite>/{Release,InRelease,Release.gpg}
-#   dists/<suite>/main/binary-armhf/Packages{,.gz}
+#   dists/<suite>/main/binary-armhf/Packages{,.gz}   compiled programs
+#   dists/<suite>/main/binary-all/Packages{,.gz}     multiroom-endpoint
+#
+# Release lists both architectures, so apt fetches binary-all for arch:all
+# packages automatically; source lists must not restrict Architectures.
 #
 # The custom domain is the only supported URL: the github.io host redirects to
 # http and apt refuses it.
 APT_BASE_URL=${APT_BASE_URL:-https://gitpages.morgeweb.com/multiroom-audio-apt}
 APT_ORIGIN=${APT_ORIGIN:-multiroom-audio}
 APT_ARCH=${APT_ARCH:-armhf}
+APT_ALL_ARCH=${APT_ALL_ARCH:-all}
 
 apt_say() { printf '%s\n' "$*" >&2; }
 apt_die() {
@@ -58,7 +63,7 @@ apt_suite_version() {
       sub(/.*\//, "", base)
       if (index(base, pkg "_") == 1) {
         base = substr(base, length(pkg) + 2)
-        sub(/_armhf\.deb$/, "", base)
+        sub(/_(armhf|all)\.deb$/, "", base)
         print base
         exit
       }
@@ -79,7 +84,9 @@ apt_prune_pool() {
       [ -e "$f" ] || continue
       base=$(basename "$f")
       rest=${base#"${pkg}_"}
-      ver=${rest%_armhf.deb}
+      ver=${rest%.deb}
+      ver=${ver%_armhf}
+      ver=${ver%_all}
       printf '%s\t%s\n' "$ver" "$f"
     done | LC_ALL=C sort -V -r | tail -n +4 | cut -f2- |
       while IFS= read -r f; do
@@ -138,7 +145,7 @@ apt_sign_release() {
 # pool files, run apt-ftparchive packages over the stage and release over the
 # result, then sign. No Valid-Until: endpoints may be offline for a long time.
 apt_regenerate_suite() {
-  local repo=$1 suite=$2 file stage base release_tmp rel at
+  local repo=$1 suite=$2 file stage base release_tmp rel at all
   apt_check_suite "$suite"
   file=$(apt_suite_file "$repo" "$suite")
   [ -f "$file" ] || apt_die "missing $file"
@@ -149,7 +156,9 @@ apt_regenerate_suite() {
   base=$repo/dists/$suite
   release_tmp=$(mktemp)
   rm -rf "$base"
-  mkdir -p "$base/main/binary-armhf"
+  mkdir -p "$base/main/binary-$APT_ARCH" "$base/main/binary-$APT_ALL_ARCH"
+  : >"$base/main/binary-$APT_ARCH/Packages"
+  : >"$base/main/binary-$APT_ALL_ARCH/Packages"
 
   while IFS=$'\t' read -r rel at; do
     [ -n "$rel" ] || continue
@@ -161,11 +170,40 @@ apt_regenerate_suite() {
     cp "$repo/$rel" "$stage/$rel"
   done <"$file"
 
-  if ! (cd "$stage" && apt-ftparchive packages pool) >"$base/main/binary-armhf/Packages"; then
-    rm -rf "$stage" "$release_tmp"
+  # apt-ftparchive emits one stanza per deb, with a Filename relative to the
+  # scanned tree. Split that stream by Architecture so each index gets its own
+  # packages and the Filename stays pool/... in both.
+  all=$(mktemp)
+  if ! (cd "$stage" && apt-ftparchive packages pool) >"$all"; then
+    rm -rf "$stage" "$release_tmp" "$all"
     apt_die "apt-ftparchive packages failed"
   fi
-  gzip -9n -c "$base/main/binary-armhf/Packages" >"$base/main/binary-armhf/Packages.gz"
+  if ! awk -v dir="$base/main" -v arch="$APT_ARCH" -v all="$APT_ALL_ARCH" '
+    BEGIN { RS = ""; FS = "\n"; bad = 0 }
+    {
+      a = ""
+      for (i = 1; i <= NF; i++)
+        if ($i ~ /^Architecture: /) { a = substr($i, 15); break }
+      if (a == "") a = arch
+      if (a != arch && a != all) {
+        printf "unsupported architecture %s\n", a > "/dev/stderr"
+        bad = 1
+        exit
+      }
+      print $0 "\n" >> (dir "/binary-" a "/Packages")
+      close(dir "/binary-" a "/Packages")
+    }
+    END { exit bad }
+  ' "$all"; then
+    rm -rf "$stage" "$release_tmp" "$all"
+    apt_die "unsupported architecture in $suite"
+  fi
+  rm -f "$all"
+
+  gzip -9n -c "$base/main/binary-$APT_ARCH/Packages" \
+    >"$base/main/binary-$APT_ARCH/Packages.gz"
+  gzip -9n -c "$base/main/binary-$APT_ALL_ARCH/Packages" \
+    >"$base/main/binary-$APT_ALL_ARCH/Packages.gz"
 
   # Redirect outside the scanned tree: Release must not hash itself.
   if ! (
@@ -175,7 +213,7 @@ apt_regenerate_suite() {
       -o "APT::FTPArchive::Release::Label=$APT_ORIGIN" \
       -o "APT::FTPArchive::Release::Suite=$suite" \
       -o "APT::FTPArchive::Release::Codename=$suite" \
-      -o "APT::FTPArchive::Release::Architectures=$APT_ARCH" \
+      -o "APT::FTPArchive::Release::Architectures=$APT_ARCH $APT_ALL_ARCH" \
       -o "APT::FTPArchive::Release::Components=main" \
       release . >"$release_tmp"
   ); then

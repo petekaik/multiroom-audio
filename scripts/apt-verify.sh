@@ -48,31 +48,43 @@ awk '
   inmsg && body { print }
 ' "$tmp/InRelease" >"$tmp/Release"
 
-want=$(awk '
-  /^SHA256:/ { section = 1; next }
-  section && /^[^ ]/ { exit }
-  section && $3 == "main/binary-armhf/Packages.gz" { print $1; exit }
-' "$tmp/Release")
-[ -n "$want" ] || apt_die "InRelease does not list main/binary-armhf/Packages.gz"
+# Verify every Packages.gz the signed Release lists. binary-armhf is required;
+# binary-all is checked when present (older suites predate arch:all debs).
+: >"$tmp/files"
+for arch in "$APT_ARCH" "$APT_ALL_ARCH"; do
+  rel="main/binary-$arch/Packages.gz"
+  want=$(awk -v rel="$rel" '
+    /^SHA256:/ { section = 1; next }
+    section && /^[^ ]/ { exit }
+    section && $3 == rel { print $1; exit }
+  ' "$tmp/Release")
+  if [ -z "$want" ]; then
+    if [ "$arch" = "$APT_ARCH" ]; then
+      apt_die "InRelease does not list $rel"
+    fi
+    apt_say "skip: InRelease does not list $rel"
+    continue
+  fi
 
-fetch "dists/$suite/main/binary-armhf/Packages.gz" "$tmp/Packages.gz" ||
-  apt_die "cannot download Packages.gz"
-got=$(sha256_of <"$tmp/Packages.gz")
-[ "$got" = "$want" ] || apt_die "SHA256 mismatch for Packages.gz"
-gzip -dc "$tmp/Packages.gz" >"$tmp/Packages"
+  fetch "dists/$suite/$rel" "$tmp/Packages-$arch.gz" ||
+    apt_die "cannot download $rel"
+  got=$(sha256_of <"$tmp/Packages-$arch.gz")
+  [ "$got" = "$want" ] || apt_die "SHA256 mismatch for $rel"
+  gzip -dc "$tmp/Packages-$arch.gz" >"$tmp/Packages-$arch"
 
-# One "filename sha256" line per package stanza.
-awk -v RS='' '
-  {
-    n = split($0, line, "\n")
-    f = ""; s = ""
-    for (i = 1; i <= n; i++) {
-      if (line[i] ~ /^Filename: /) f = substr(line[i], 11)
-      if (line[i] ~ /^SHA256: /) s = substr(line[i], 9)
+  # One "filename sha256" line per package stanza.
+  awk -v RS='' '
+    {
+      n = split($0, line, "\n")
+      f = ""; s = ""
+      for (i = 1; i <= n; i++) {
+        if (line[i] ~ /^Filename: /) f = substr(line[i], 11)
+        if (line[i] ~ /^SHA256: /) s = substr(line[i], 9)
+      }
+      if (f != "") print f, s
     }
-    if (f != "") print f, s
-  }
-' "$tmp/Packages" >"$tmp/files"
+  ' "$tmp/Packages-$arch" >>"$tmp/files"
+done
 [ -s "$tmp/files" ] || apt_die "Packages lists no files"
 
 while read -r rel sha; do

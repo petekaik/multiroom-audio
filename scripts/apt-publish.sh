@@ -36,7 +36,8 @@ while IFS= read -r deb; do
   arch=$(dpkg-deb -f "$deb" Architecture)
   [ -n "$pkg" ] && [ -n "$ver" ] ||
     apt_die "cannot read Package/Version from $deb"
-  [ "$arch" = "$APT_ARCH" ] || apt_die "$deb is $arch, expected $APT_ARCH"
+  [ "$arch" = "$APT_ARCH" ] || [ "$arch" = "$APT_ALL_ARCH" ] ||
+    apt_die "$deb is $arch, expected $APT_ARCH or $APT_ALL_ARCH"
 
   cur=$(apt_suite_version "$repo" "$suite" "$pkg")
   if [ -n "$cur" ] && ! dpkg --compare-versions "$ver" gt "$cur"; then
