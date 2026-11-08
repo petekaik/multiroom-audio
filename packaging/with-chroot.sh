@@ -34,4 +34,5 @@ if [ -d "$rootfs/dev/pts" ]; then
 fi
 
 export QEMU_CPU=arm1176
+export HOME=/root
 chroot "$rootfs" "$@"

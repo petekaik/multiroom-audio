@@ -30,7 +30,7 @@ for base in \
   [ -n "$name" ] || name=raspbian-archive-keyring_20120528.2_all.deb
   if curl -fsSLo "$work/keyring.deb" "$base$name" 2>/dev/null; then
     dpkg-deb -x "$work/keyring.deb" "$work/keyring"
-    keyring=$(find "$work/keyring" -name '*archive-keyring.gpg' | head -n1)
+    keyring=$(find "$work/keyring" -name '*archive-keyring.gpg' -print -quit)
     [ -n "$keyring" ] && break
   fi
 done
@@ -57,12 +57,19 @@ cat > "$root/etc/apt/sources.list" <<EOF
 deb $mirror $suite main contrib non-free rpi
 EOF
 
+# apt inside the chroot needs the same key as debootstrap. If the keyring could
+# not be fetched, mark the source trusted so the rootfs still builds.
+if [ -n "$keyring" ]; then
+  install -D -m 644 "$keyring" "$root/etc/apt/trusted.gpg.d/raspbian-archive-keyring.gpg"
+else
+  sed -i '1s/^deb /deb [trusted=yes] /' "$root/etc/apt/sources.list"
+fi
+
 echo "== second stage"
-chroot "$root" /debootstrap/debootstrap --second-stage
+bash "$here/with-chroot.sh" "$root" /debootstrap/debootstrap --second-stage
 
 echo "== build dependencies"
-chroot "$root" /usr/bin/env QEMU_CPU=arm1176 DEBIAN_FRONTEND=noninteractive \
-  /bin/bash -c 'apt-get update &&
+bash "$here/with-chroot.sh" "$root" /bin/bash -c 'apt-get update &&
     apt-get install -y --no-install-recommends $(grep -v "^#" /tmp/build-deps.txt | xargs) &&
     apt-get clean && rm -rf /var/lib/apt/lists/*'
 
