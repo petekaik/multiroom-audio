@@ -10,6 +10,8 @@ pkg-config
 xxd
 dpkg-dev
 fakeroot
+# useradd/groupadd: shairport-sync's make install hook and our postinst.
+passwd
 libpopt-dev
 libconfig-dev
 libasound2-dev
