@@ -11,5 +11,8 @@ getent passwd shairport-sync >/dev/null 2>&1 ||
 # ALSA access: the upstream unit runs as shairport-sync.
 getent group audio >/dev/null 2>&1 && usermod -a -G audio shairport-sync || true
 
+# First install only: start from the sample if the device has no config yet.
+[ -e /etc/shairport-sync.conf ] || cp /etc/shairport-sync.conf.sample /etc/shairport-sync.conf 2>/dev/null || true
+
 systemctl daemon-reload >/dev/null 2>&1 || true
 exit 0

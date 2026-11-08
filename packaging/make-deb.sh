@@ -34,6 +34,9 @@ if [ -f "$here/postinst/$pkg" ]; then
   install -m 755 "$here/postinst/$pkg" "$work/pkg/DEBIAN/postinst"
 fi
 
+# The live config is per device and written by setup.sh; ship only the sample.
+rm -f "$work/pkg/etc/shairport-sync.conf"
+
 # Any /etc file installed by the upstream build is a conffile, so an upgrade
 # does not silently replace it.
 if [ -d "$work/pkg/etc" ]; then
