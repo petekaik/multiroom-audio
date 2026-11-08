@@ -79,8 +79,9 @@ not `off` and `APT_REPO_URL` is set. It writes:
   hour)
 
 and enables `multiroom-update.service` and the daily timer. With `off` it
-removes the apt source and disables both units. It never enables the read-only
-root.
+removes the apt source it wrote (a source added by hand, as the install
+instructions do, stays) and disables both units. It never enables the
+read-only root.
 
 The repository public key is `config/multiroom-archive.gpg`; the package
 installs it as `/usr/share/multiroom/multiroom-archive.gpg`, and a source

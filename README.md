@@ -221,8 +221,9 @@ it after every change to `endpoint.env`; it is idempotent.
 
 Set `UPDATE_CHANNEL=stable` or `canary` if you want the device-side update
 agent. `multiroom-configure` then installs the apt source and keyring and
-enables the daily timer; with `off` it removes the source again. Re-running
-the command after setting the channel restores it.
+enables the daily timer; with `off` it removes the source it wrote (the one
+you added by hand in section 5 stays) and disables the timer. Re-running the
+command after setting the channel restores the managed source.
 
 ## 7. Verify
 

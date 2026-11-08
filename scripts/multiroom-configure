@@ -138,8 +138,14 @@ if [ "$UPDATE_CHANNEL" != off ] && [ -n "$APT_REPO_URL" ]; then
     "$APT_REPO_URL" "$UPDATE_CHANNEL" >"$tmp"
   install_file 644 "$tmp" /etc/apt/sources.list.d/multiroom.sources
   rm -f "$tmp"
+  # Remember that we own the source, so switching to off can remove it without
+  # deleting the one the install instructions told the operator to add.
+  install_file 644 /dev/null /etc/multiroom/apt-source-managed
 else
-  rm -f "$(root_path /etc/apt/sources.list.d/multiroom.sources)"
+  marker=$(root_path /etc/multiroom/apt-source-managed)
+  if [ -f "$marker" ]; then
+    rm -f "$(root_path /etc/apt/sources.list.d/multiroom.sources)" "$marker"
+  fi
 fi
 
 if [ "$SANDBOX" = yes ]; then

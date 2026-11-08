@@ -12,6 +12,7 @@ case "${1:-}" in
       /etc/multiroom/update.env \
       /etc/multiroom/endpoint.env \
       /etc/apt/sources.list.d/multiroom.sources \
+      /etc/multiroom/apt-source-managed \
       /usr/share/keyrings/multiroom-archive.gpg
     rmdir /etc/multiroom 2>/dev/null || true
     systemctl daemon-reload >/dev/null 2>&1 || true

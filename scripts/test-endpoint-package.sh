@@ -65,9 +65,18 @@ fi
 
 # Render test: no root, no systemd, no amixer.
 root=$tmp/render
-mkdir -p "$root/etc/multiroom"
+mkdir -p "$root/etc/multiroom" "$root/etc/apt/sources.list.d"
 printf 'DAC_CARD=TestDAC\nDAC_MIXER=Speaker\nDAC_VOLUME=70\nUPDATE_CHANNEL=off\n' \
   >"$root/etc/multiroom/endpoint.env"
+# The install instructions add this by hand; `off` must not delete it.
+printf 'Types: deb\n' >"$root/etc/apt/sources.list.d/multiroom.sources"
+
+run_configure() { # <env file>
+  MULTIROOM_ROOT="$root" \
+    MULTIROOM_ENDPOINT_ENV="$1" \
+    MULTIROOM_TEMPLATES="$DIR/config" \
+    bash "$DIR/scripts/multiroom-configure"
+}
 
 DEVICE_NAME='Test Room' \
   MULTIROOM_ROOT="$root" \
@@ -83,7 +92,26 @@ grep -q 'card TestDAC' "$root/etc/asound.conf" ||
   fail "asound.conf lacks the DAC card"
 grep -qx 'UPDATE_CHANNEL=off' "$root/etc/multiroom/update.env" ||
   fail "update.env was not rendered"
+grep -qx 'Types: deb' "$root/etc/apt/sources.list.d/multiroom.sources" ||
+  fail "UPDATE_CHANNEL=off removed a hand-written apt source"
+[ ! -e "$root/etc/multiroom/apt-source-managed" ] ||
+  fail "UPDATE_CHANNEL=off left a managed-source marker"
+
+# A channel writes the source and the marker; switching back to off removes it.
+printf 'UPDATE_CHANNEL=stable\nAPT_KEYRING=%s\n' "$root/keyring.gpg" \
+  >"$root/etc/multiroom/stable.env"
+: >"$root/keyring.gpg"
+run_configure "$root/etc/multiroom/stable.env"
+
+grep -qx 'Suites: stable' "$root/etc/apt/sources.list.d/multiroom.sources" ||
+  fail "stable channel did not write the apt source"
+[ -f "$root/etc/multiroom/apt-source-managed" ] ||
+  fail "stable channel did not mark the apt source as managed"
+
+run_configure "$root/etc/multiroom/endpoint.env"
 [ ! -e "$root/etc/apt/sources.list.d/multiroom.sources" ] ||
-  fail "apt source written although UPDATE_CHANNEL=off"
+  fail "UPDATE_CHANNEL=off did not remove the managed apt source"
+[ ! -e "$root/etc/multiroom/apt-source-managed" ] ||
+  fail "UPDATE_CHANNEL=off left a stale managed-source marker"
 
 echo "test-endpoint-package: OK"
