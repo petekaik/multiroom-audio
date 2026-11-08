@@ -1,0 +1,8 @@
+[Unit]
+Description=Check for pending multiroom-audio updates
+Wants=network-online.target
+After=network-online.target multiroom-update.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/multiroom-update check

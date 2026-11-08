@@ -1,0 +1,12 @@
+[Unit]
+Description=Apply pending multiroom-audio updates (writable maintenance boot)
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/boot/firmware/multiroom-update-pending
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/multiroom-update apply
+
+[Install]
+WantedBy=multi-user.target

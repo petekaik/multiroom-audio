@@ -52,8 +52,10 @@ predictably on one core.
 - **AirPlay 2 on a Zero W is marginal.** Grouped playback was stable in testing
   (about 14% CPU for shairport-sync, 7% for nqptp), but a busy WiFi link can
   stutter. Use a Zero 2 W if that matters.
-- **No automatic updates of the audio stack.** OS security updates can be
-  automated; component upgrades are manual and canary-first.
+- **Updates are opt-in.** A device-side agent can apply apt and `multiroom-*`
+  upgrades in a scheduled maintenance boot (channels `stable`/`canary`); with
+  the default `UPDATE_CHANNEL=off` component upgrades stay manual and
+  canary-first, as in [`docs/updates.md`](docs/updates.md).
 
 ## 2. Image the SD card
 
@@ -154,6 +156,11 @@ containing spaces, and leave a value empty to use its default.
 | `LIBRESPOT_VERSION` | `0.8.0` | librespot git tag to build (`v$LIBRESPOT_VERSION`) |
 | `LIBRESPOT_BIN` | empty | Path on the Pi to a prebuilt librespot; skips the build |
 | `BOOT_TRIM` | `yes` | Run `config/boot-trim.sh`; `no` leaves boot services alone |
+| `UPDATE_CHANNEL` | `off` | Update channel: `off`, `stable` or `canary`; see [`docs/device-updates.md`](docs/device-updates.md) |
+| `UPDATE_WINDOW_HOUR` | `3` | Local hour (0-23) of the daily update check |
+| `AUTO_OS_UPDATES` | `yes` | Also apply Raspberry Pi OS packages, not only `multiroom-*` |
+| `APT_REPO_URL` | empty | Signed apt repository URL; empty leaves updates uninstalled |
+| `APT_KEYRING` | `config/multiroom-archive.gpg` | Repository public keyring path |
 
 Files in `config/` are templates. `setup.sh` renders them with `sed` into
 `/etc`, `/usr/local/bin` and the systemd unit directories. Edit the templates
@@ -365,6 +372,14 @@ them if the health check fails (leaving the root writable), and re-enables the
 overlay only after a success. Needs `gh` (logged in) unless `--debs` is given,
 SSH key authentication, and `sudo` on the Pi. Run it on one endpoint, listen,
 then the others.
+
+### Automatic updates on the device
+
+With `UPDATE_CHANNEL=stable` or `canary` and `APT_REPO_URL` set, `setup.sh`
+also installs a daily check that upgrades packages in a writable maintenance
+boot and health-checks the endpoint before putting the overlay back. The
+default is `off`. See [`docs/device-updates.md`](docs/device-updates.md) for the
+flow, the files under `/boot/firmware`, and the rollback limits.
 
 ## 12. Security and secrets
 
