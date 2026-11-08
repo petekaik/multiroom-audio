@@ -136,7 +136,10 @@ check shairport-sync mikebrady/shairport-sync "$SETUP" SHAIRPORT_REF || failed=1
 for i in "${!names[@]}"; do
   printf '%s %s -> %s\n' "${names[$i]}" "${olds[$i]}" "${news[$i]}"
   if [ "$dry" = 0 ]; then
-    set_pin "${files[$i]}" "${keys[$i]}" "${news[$i]}"
+    if ! set_pin "${files[$i]}" "${keys[$i]}" "${news[$i]}"; then
+      echo "bump-pins: could not rewrite ${files[$i]}" >&2
+      exit 2
+    fi
   fi
 done
 
