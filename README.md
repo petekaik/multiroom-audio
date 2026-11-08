@@ -287,15 +287,16 @@ filesystem later if the endpoint lives on a switch.
 
 ### Boot time
 
-On a Zero W the chime plays about 100 s after power-up (kernel 12 s, SD card
-~15 s, then NetworkManager ~47 s). `config/boot-trim.sh` (run by `setup.sh`,
-skip with `BOOT_TRIM=no`) disables cloud-init and unused services
-(2:03 -> 1:41). What remains is mostly NetworkManager waiting on
-`netplan generate` (~12 s per run on a Zero), because Raspberry Pi OS trixie
-keeps the WiFi profile as a netplan file. Replacing it with a native
-NetworkManager keyfile at imaging time should remove most of that; this has not
-been tested here, and a wrong WiFi profile locks you out, so try it on a spare
-SD card first. Do not mask the netplan generator on a netplan-managed profile.
+On a Zero W the chime plays about 75 s after power-up (kernel 12 s, SD card ~15 s, NetworkManager ~25 s).
+Measured on one Zero W: 2:03 untouched -> 1:41 with `config/boot-trim.sh` (run by `setup.sh`, skip with
+`BOOT_TRIM=no`; disables cloud-init and unused services) -> 1:14 after converting the WiFi profile.
+
+Imager stores the WiFi profile as a netplan file, and `netplan generate` costs ~12 s per run on a Zero.
+`scripts/wifi-to-keyfile.sh` (run on the Pi as root) copies the generated profile to a native NetworkManager
+keyfile without printing the password; reboot, confirm `nmcli -t -f NAME,DEVICE connection show --active`
+shows `wifi:wlan0`, then run it again with `--finish` to move the netplan file aside (it is kept in
+`/root/netplan-backup`). Do this once, by hand, with an SD-card reader within reach. Do not mask the netplan
+generator or remove `netplan.io` (it takes NetworkManager with it).
 
 ## 10. Troubleshooting
 
