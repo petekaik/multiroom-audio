@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily multiroom-audio update check
+
+[Timer]
+OnCalendar=*-*-* @UPDATE_WINDOW_HOUR@:00:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
