@@ -37,7 +37,8 @@ jobs:
         id: key
         run: |
           hash=$(sha256sum packaging/build-deps.txt | cut -d' ' -f1)
-          echo "key=rootfs-trixie-armhf-$hash-${{ github.event.inputs.rootfs_epoch || '0' }}" >> "$GITHUB_OUTPUT"
+          week=$(date -u +%G-%V)
+          echo "key=rootfs-trixie-armhf-$hash-$week-${{ github.event.inputs.rootfs_epoch || '0' }}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache@v4
         id: cache
@@ -73,7 +74,8 @@ jobs:
         id: key
         run: |
           hash=$(sha256sum packaging/build-deps.txt | cut -d' ' -f1)
-          echo "key=rootfs-trixie-armhf-$hash-${{ github.event.inputs.rootfs_epoch || '0' }}" >> "$GITHUB_OUTPUT"
+          week=$(date -u +%G-%V)
+          echo "key=rootfs-trixie-armhf-$hash-$week-${{ github.event.inputs.rootfs_epoch || '0' }}" >> "$GITHUB_OUTPUT"
 
       - name: Restore rootfs
         uses: actions/cache/restore@v4
@@ -123,7 +125,8 @@ jobs:
         id: key
         run: |
           hash=$(sha256sum packaging/build-deps.txt | cut -d' ' -f1)
-          echo "key=rootfs-trixie-armhf-$hash-${{ github.event.inputs.rootfs_epoch || '0' }}" >> "$GITHUB_OUTPUT"
+          week=$(date -u +%G-%V)
+          echo "key=rootfs-trixie-armhf-$hash-$week-${{ github.event.inputs.rootfs_epoch || '0' }}" >> "$GITHUB_OUTPUT"
 
       - name: Restore rootfs
         uses: actions/cache/restore@v4
