@@ -14,5 +14,9 @@ phase=${2:-all}
 case $phase in base | build | all) ;; *) echo "usage: $0 <ssh-host> [base|build|all]" >&2; exit 2 ;; esac
 here=$(cd "$(dirname "$0")/.." && pwd)
 
+if [ "$(ssh "$host" 'findmnt -n -o FSTYPE /')" = overlay ]; then
+  echo "provision: $host has a read-only root (overlay). Run scripts/readonly-root.sh off there, reboot, retry." >&2
+  exit 1
+fi
 rsync -a --exclude .git "$here/" "$host:multiroom-audio/"
 ssh -t "$host" "cd multiroom-audio && ./scripts/setup.sh $phase"

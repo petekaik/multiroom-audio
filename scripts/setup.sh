@@ -11,6 +11,11 @@ DIR=$(cd "$(dirname "$0")/.." && pwd)
 SRC=$HOME/src; mkdir -p "$SRC"
 phase=${1:-all}
 
+if [ "$(findmnt -n -o FSTYPE /)" = overlay ]; then
+  echo "setup: root is read-only (overlay); changes would vanish at reboot. Run scripts/readonly-root.sh off, reboot, retry." >&2
+  exit 1
+fi
+
 ENV_FILE=$DIR/config/endpoint.env
 [ -r "$ENV_FILE" ] || ENV_FILE=$DIR/config/endpoint.env.example
 # shellcheck disable=SC1090
