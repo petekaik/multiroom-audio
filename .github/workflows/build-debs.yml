@@ -1,0 +1,265 @@
+name: build-debs
+
+# Build installable Raspberry Pi OS trixie armhf (ARMv6) .deb packages on x86
+# runners, so a Pi Zero W never compiles.
+#
+# The build environment is a real Raspbian trixie armhf rootfs made with
+# debootstrap, executed with qemu-user-static. Every armhf process runs with
+# QEMU_CPU=arm1176, so a non-ARMv6 instruction fails the build. Debian armhf is
+# ARMv7 and deliberately not used.
+#
+# Pins (NQPTP_REF, SHAIRPORT_REF, LIBRESPOT_VERSION) and configure flags are
+# read from scripts/setup.sh and config/endpoint.env* by packaging/pins.sh.
+
+on:
+  workflow_dispatch:
+    inputs:
+      rootfs_epoch:
+        description: Cache-busting value for the cached rootfs
+        default: '0'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  ROOTFS_TARBALL: rootfs-trixie-armhf.tar.zst
+
+jobs:
+  rootfs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute cache key
+        id: key
+        run: |
+          hash=$(sha256sum packaging/build-deps.txt | cut -d' ' -f1)
+          echo "key=rootfs-trixie-armhf-$hash-${{ github.event.inputs.rootfs_epoch || '0' }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: ${{ env.ROOTFS_TARBALL }}
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Install debootstrap, qemu and binfmt
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            debootstrap qemu-user-static binfmt-support zstd curl
+          if [ ! -e /proc/sys/fs/binfmt_misc/qemu-arm ]; then
+            sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc || true
+            sudo systemctl restart systemd-binfmt 2>/dev/null ||
+              sudo update-binfmts --enable qemu-arm || true
+          fi
+          test -e /proc/sys/fs/binfmt_misc/qemu-arm
+
+      - name: Build Raspbian trixie armhf rootfs
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: sudo -E bash packaging/make-rootfs.sh "$ROOTFS_TARBALL"
+
+  audio:
+    needs: rootfs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute cache key
+        id: key
+        run: |
+          hash=$(sha256sum packaging/build-deps.txt | cut -d' ' -f1)
+          echo "key=rootfs-trixie-armhf-$hash-${{ github.event.inputs.rootfs_epoch || '0' }}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore rootfs
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.ROOTFS_TARBALL }}
+          key: ${{ steps.key.outputs.key }}
+          fail-on-cache-miss: true
+
+      - name: Install qemu and extract the rootfs
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-user-static binfmt-support zstd rsync
+          if [ ! -e /proc/sys/fs/binfmt_misc/qemu-arm ]; then
+            sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc || true
+            sudo systemctl restart systemd-binfmt 2>/dev/null ||
+              sudo update-binfmts --enable qemu-arm || true
+          fi
+          test -e /proc/sys/fs/binfmt_misc/qemu-arm
+          sudo tar -I zstd -xf "$ROOTFS_TARBALL"
+          sudo mkdir -p rootfs/build
+          sudo rsync -a --delete --exclude .git --exclude rootfs \
+            --exclude "$ROOTFS_TARBALL" ./ rootfs/build/multiroom-audio/
+
+      - name: Build, package and smoke-test nqptp + shairport-sync
+        run: |
+          sudo -E bash packaging/with-chroot.sh rootfs \
+            /bin/bash /build/multiroom-audio/packaging/build-audio.sh /build/out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debs-audio
+          path: rootfs/build/out/*.deb
+          if-no-files-found: error
+
+  librespot:
+    # Cross-compiling Rust against a Raspberry Pi OS sysroot is the risky part
+    # of the spike; never let it block the C packages or the release.
+    needs: rootfs
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute cache key
+        id: key
+        run: |
+          hash=$(sha256sum packaging/build-deps.txt | cut -d' ' -f1)
+          echo "key=rootfs-trixie-armhf-$hash-${{ github.event.inputs.rootfs_epoch || '0' }}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore rootfs
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.ROOTFS_TARBALL }}
+          key: ${{ steps.key.outputs.key }}
+          fail-on-cache-miss: true
+
+      - name: Install qemu and extract the rootfs
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-user-static binfmt-support zstd rsync
+          if [ ! -e /proc/sys/fs/binfmt_misc/qemu-arm ]; then
+            sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc || true
+            sudo systemctl restart systemd-binfmt 2>/dev/null ||
+              sudo update-binfmts --enable qemu-arm || true
+          fi
+          test -e /proc/sys/fs/binfmt_misc/qemu-arm
+          sudo tar -I zstd -xf "$ROOTFS_TARBALL"
+          sudo mkdir -p rootfs/build
+          sudo rsync -a --delete --exclude .git --exclude rootfs \
+            --exclude "$ROOTFS_TARBALL" ./ rootfs/build/multiroom-audio/
+
+      - name: Read librespot version
+        id: version
+        run: echo "value=$(bash packaging/pins.sh librespot-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Install cross toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf \
+            libc6-dev-armhf-cross pkg-config
+          rustup target add arm-unknown-linux-gnueabihf
+
+      # ring (used by rustls) compiles C and assembly for the target. The
+      # ARMv6 requirement is met by calling the cross compiler through the
+      # wrapper below (-march=armv6 -mfpu=vfp -mfloat-abi=hard), and by using
+      # Rust's arm-unknown-linux-gnueabihf target, which is ARMv6 by default.
+      # Earlier experiments with Debian armhf images saw ring segfaults under
+      # qemu; that environment was ARMv7. Some older ring versions also
+      # emitted ARMv7 assembly and needed a ring source patch ("Patch ring for
+      # ARMv6"). No patch is applied here. If the smoke test dies with SIGILL
+      # under QEMU_CPU=arm1176, patch ring's arm asm in the build and record
+      # the patch in this comment and in docs/ci.md.
+      - name: Cross-compile librespot
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+          SYSROOT: ${{ github.workspace }}/rootfs
+        run: |
+          set -euo pipefail
+          mkdir -p cross
+          cat > cross/armv6-gcc <<'EOF'
+          #!/bin/sh
+          exec arm-linux-gnueabihf-gcc \
+            -march=armv6 -mfpu=vfp -mfloat-abi=hard --sysroot="${SYSROOT}" "$@"
+          EOF
+          cat > cross/armv6-g++ <<'EOF'
+          #!/bin/sh
+          exec arm-linux-gnueabihf-g++ \
+            -march=armv6 -mfpu=vfp -mfloat-abi=hard --sysroot="${SYSROOT}" "$@"
+          EOF
+          chmod +x cross/armv6-gcc cross/armv6-g++
+
+          git clone --depth 1 --branch "v$VERSION" \
+            https://github.com/librespot-org/librespot librespot
+          cd librespot
+
+          # pkg-config must look only inside the Raspbian sysroot; LIBDIR
+          # rather than PATH prevents a host libasound from leaking in.
+          export PKG_CONFIG_SYSROOT_DIR="$SYSROOT"
+          export PKG_CONFIG_LIBDIR="$SYSROOT/usr/lib/arm-linux-gnueabihf/pkgconfig:$SYSROOT/usr/share/pkgconfig"
+          export PKG_CONFIG_ALLOW_CROSS=1
+          export CC_arm_unknown_linux_gnueabihf="$GITHUB_WORKSPACE/cross/armv6-gcc"
+          export CXX_arm_unknown_linux_gnueabihf="$GITHUB_WORKSPACE/cross/armv6-g++"
+          export AR_arm_unknown_linux_gnueabihf=arm-linux-gnueabihf-ar
+          export CARGO_TARGET_ARM_UNKNOWN_LINUX_GNUEABIHF_LINKER="$GITHUB_WORKSPACE/cross/armv6-gcc"
+          export RUSTFLAGS="-C link-arg=--sysroot=$SYSROOT \
+            -C link-arg=-Wl,-rpath-link,$SYSROOT/usr/lib/arm-linux-gnueabihf"
+
+          cargo build --release --target arm-unknown-linux-gnueabihf \
+            --no-default-features \
+            --features 'rustls-tls-webpki-roots alsa-backend with-avahi'
+
+      - name: Verify, smoke-test and package librespot
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          bin=librespot/target/arm-unknown-linux-gnueabihf/release/librespot
+          file "$bin"
+          readelf -A "$bin" | grep -q 'Tag_CPU_arch: v6'
+          sudo install -m 755 "$bin" rootfs/usr/local/bin/librespot
+
+          sudo -E bash packaging/with-chroot.sh rootfs \
+            /usr/local/bin/librespot --version | tee /tmp/librespot-version
+          grep -q "$VERSION" /tmp/librespot-version
+
+          deps=$(sudo -E bash packaging/with-chroot.sh rootfs \
+            /bin/bash /build/multiroom-audio/packaging/runtime-deps.sh \
+            /usr/local/bin/librespot)
+          echo "deps: $deps"
+
+          staging=$(mktemp -d)
+          install -Dm755 "$bin" "$staging/usr/local/bin/librespot"
+          bash packaging/make-deb.sh librespot "$VERSION" "$staging" "$deps" dist-librespot
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debs-librespot
+          path: dist-librespot/*.deb
+          if-no-files-found: error
+
+  release:
+    # Attach whatever built to the release for this tag. The librespot job is
+    # allowed to fail, so do not require success.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [audio, librespot]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: debs-*
+          merge-multiple: true
+          path: dist
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ls -l dist
+          ls dist/*.deb >/dev/null
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag
+          gh release upload "$GITHUB_REF_NAME" dist/*.deb --clobber

@@ -12,8 +12,9 @@ scan() {
   local what=$1 pat=$2 allow=${3:-} hits
   hits=$(git grep -nIiE -e "$pat" -- . "$EXCLUDE" || true)
   if [ -n "$allow" ] && [ -n "$hits" ]; then
-    # Allow-list placeholder-only hits, e.g. <hostname>.local in the docs.
-    hits=$(printf '%s\n' "$hits" | grep -vF -- "$allow" || true)
+    # Allow-list placeholder-only hits, e.g. <hostname>.local in the docs, or
+    # the GitHub Actions token expression used by CI.
+    hits=$(printf '%s\n' "$hits" | grep -vE -- "$allow" || true)
   fi
   if [ -n "$hits" ]; then
     printf 'check-public: %s\n%s\n\n' "$what" "$hits"
@@ -31,7 +32,7 @@ scan 'WiFi PSK'            '(^|[^A-Za-z0-9])psk[[:space:]]*[=:]'
 scan 'wpa_passphrase'      'wpa_passphrase'
 scan 'password assignment' '(^|[^A-Za-z0-9])passw(or)?d[[:space:]]*[=:]'
 scan 'credential assignment' '(api[_-]?key|secret)[[:space:]]*[=:]'
-scan 'credential assignment' '(^|[^A-Za-z0-9])token[[:space:]]*[=:]' 'GITHUB_TOKEN:-'
+scan 'credential assignment' '(^|[^A-Za-z0-9])token[[:space:]]*[=:]' 'GITHUB_TOKEN:-|github\.token'
 scan 'AWS access key'      'AKIA[0-9A-Z]{16}'
 scan 'private key header'  'BEGIN [A-Z ]*PRIVATE KEY'
 scan 'provider token'      '(ghp|gho|ghs|ghu|github_pat|xox[baprs])_[A-Za-z0-9_-]{16,}'
