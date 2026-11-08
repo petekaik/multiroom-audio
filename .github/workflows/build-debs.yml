@@ -153,73 +153,129 @@ jobs:
         id: version
         run: echo "value=$(bash packaging/pins.sh librespot-version)" >> "$GITHUB_OUTPUT"
 
-      - name: Install cross toolchain
+      # The Raspbian rootfs's own gcc is the compiler and linker driver (see
+      # the cross-compile step), so no Ubuntu armhf cross toolchain is needed.
+      # Its crtbeginS.o/crtendS.o/libgcc.a are built for ARMv7 + Thumb-2 and
+      # used to raise the final binary's Tag_CPU_arch from v6 to v7.
+      - name: Install Rust target and pkg-config
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf \
-            libc6-dev-armhf-cross pkg-config
+          sudo apt-get install -y --no-install-recommends pkg-config
           rustup target add arm-unknown-linux-gnueabihf
 
-      # ring (used by rustls) compiles C and assembly for the target. The
-      # ARMv6 requirement is met by calling the cross compiler through the
-      # wrapper below (-march=armv6 -mfpu=vfp -mfloat-abi=hard), and by using
-      # Rust's arm-unknown-linux-gnueabihf target, which is ARMv6 by default.
+      # Rust's prebuilt arm-unknown-linux-gnueabihf std rlibs live outside the
+      # rootfs but rustc passes their host paths to the linker. Bind-mount them
+      # at the same path so the chroot linker can read them. The rootfs itself
+      # is under the workspace, so the workspace is not mounted (that would be
+      # a recursive mount); the build tree is placed under $SYSROOT/build and
+      # the wrappers translate its host paths instead.
+      - name: Mount the Rust toolchain inside the rootfs
+        run: |
+          set -euo pipefail
+          rootfs=$GITHUB_WORKSPACE/rootfs
+          for d in "${RUSTUP_HOME:-$HOME/.rustup}" "${CARGO_HOME:-$HOME/.cargo}"; do
+            [ -d "$d" ] || continue
+            sudo mkdir -p "$rootfs$d"
+            sudo mount --bind "$d" "$rootfs$d"
+          done
+
+      # Rust itself compiles on the host (fast). Every C/assembly input and the
+      # final link go through the Raspbian rootfs's own gcc, run by
+      # packaging/with-chroot.sh under QEMU_CPU=arm1176. Its crt*.o, libgcc.a,
+      # libc_nonshared.a and libc are the Raspbian ARMv6 ones, so no ARMv7
+      # object enters the link. Rust's std for this target is ARMv6 too.
+      #
       # Earlier experiments with Debian armhf images saw ring segfaults under
-      # qemu; that environment was ARMv7. Some older ring versions also
-      # emitted ARMv7 assembly and needed a ring source patch ("Patch ring for
-      # ARMv6"). No patch is applied here. If the smoke test dies with SIGILL
-      # under QEMU_CPU=arm1176, patch ring's arm asm in the build and record
-      # the patch in this comment and in docs/ci.md.
+      # qemu; that environment was ARMv7. Some older ring versions also emitted
+      # ARMv7 assembly and needed a ring source patch ("Patch ring for ARMv6").
+      # No patch is applied here. If the QEMU smoke test dies with SIGILL,
+      # patch ring's arm asm and record it here and in docs/ci.md.
       - name: Cross-compile librespot
         env:
           VERSION: ${{ steps.version.outputs.value }}
           SYSROOT: ${{ github.workspace }}/rootfs
+          TARGET: arm-unknown-linux-gnueabihf
         run: |
           set -euo pipefail
+          : "${SYSROOT:?SYSROOT not set}"
+
+          # Host paths are rewritten to chroot paths (rootfs prefix dropped) so
+          # the compiler sees the build tree at /build/... inside the chroot.
           mkdir -p cross
           cat > cross/armv6-gcc <<'EOF'
-          #!/bin/sh
-          exec arm-linux-gnueabihf-gcc \
-            -march=armv6 -mfpu=vfp -mfloat-abi=hard --sysroot="${SYSROOT}" "$@"
+          #!/bin/bash
+          set -euo pipefail
+          : "${SYSROOT:?SYSROOT not set}"
+          : "${GITHUB_WORKSPACE:?GITHUB_WORKSPACE not set}"
+          args=()
+          for a in "$@"; do args+=("${a//"$SYSROOT"/}"); done
+          exec sudo bash "$GITHUB_WORKSPACE/packaging/with-chroot.sh" "$SYSROOT" \
+            /usr/bin/gcc -march=armv6 -mfpu=vfp -mfloat-abi=hard "${args[@]}"
           EOF
           cat > cross/armv6-g++ <<'EOF'
-          #!/bin/sh
-          exec arm-linux-gnueabihf-g++ \
-            -march=armv6 -mfpu=vfp -mfloat-abi=hard --sysroot="${SYSROOT}" "$@"
+          #!/bin/bash
+          set -euo pipefail
+          : "${SYSROOT:?SYSROOT not set}"
+          : "${GITHUB_WORKSPACE:?GITHUB_WORKSPACE not set}"
+          args=()
+          for a in "$@"; do args+=("${a//"$SYSROOT"/}"); done
+          exec sudo bash "$GITHUB_WORKSPACE/packaging/with-chroot.sh" "$SYSROOT" \
+            /usr/bin/g++ -march=armv6 -mfpu=vfp -mfloat-abi=hard "${args[@]}"
           EOF
           chmod +x cross/armv6-gcc cross/armv6-g++
 
+          sudo install -d -o "$(id -u)" -g "$(id -g)" \
+            "$SYSROOT/build/librespot" "$SYSROOT/build/librespot-target"
           git clone --depth 1 --branch "v$VERSION" \
-            https://github.com/librespot-org/librespot librespot
-          cd librespot
+            https://github.com/librespot-org/librespot "$SYSROOT/build/librespot"
+          cd "$SYSROOT/build/librespot"
+          export CARGO_TARGET_DIR="$SYSROOT/build/librespot-target"
 
-          # pkg-config must look only inside the Raspbian sysroot; LIBDIR
-          # rather than PATH prevents a host libasound from leaking in.
-          export PKG_CONFIG_SYSROOT_DIR="$SYSROOT"
+          # pkg-config must find only the Raspbian .pc files; LIBDIR rather
+          # than PATH prevents a host libasound from leaking in. No
+          # PKG_CONFIG_SYSROOT_DIR: the flags must be chroot-absolute.
           export PKG_CONFIG_PATH="$SYSROOT/usr/lib/arm-linux-gnueabihf/pkgconfig:$SYSROOT/usr/share/pkgconfig"
           export PKG_CONFIG_LIBDIR="$SYSROOT/usr/lib/arm-linux-gnueabihf/pkgconfig:$SYSROOT/usr/share/pkgconfig"
           export PKG_CONFIG_ALLOW_CROSS=1
           export CC_arm_unknown_linux_gnueabihf="$GITHUB_WORKSPACE/cross/armv6-gcc"
           export CXX_arm_unknown_linux_gnueabihf="$GITHUB_WORKSPACE/cross/armv6-g++"
-          export AR_arm_unknown_linux_gnueabihf=arm-linux-gnueabihf-ar
+          # GNU ar/ranlib are architecture-independent; the host ones are fine.
+          export AR_arm_unknown_linux_gnueabihf=ar
           export CARGO_TARGET_ARM_UNKNOWN_LINUX_GNUEABIHF_LINKER="$GITHUB_WORKSPACE/cross/armv6-gcc"
-          export RUSTFLAGS="-C link-arg=--sysroot=$SYSROOT \
-            -C link-arg=-Wl,-rpath-link,$SYSROOT/usr/lib/arm-linux-gnueabihf"
 
-          cargo build --release --target arm-unknown-linux-gnueabihf \
+          cargo build --release --target "$TARGET" \
             --no-default-features \
             --features 'rustls-tls-webpki-roots alsa-backend with-avahi'
 
-      - name: Verify, smoke-test and package librespot
+      # The ELF Tag_CPU_arch is the maximum over every linked input. v6, v6K
+      # and v6KZ are all usable on the Zero W's ARM1176; v7 is not.
+      - name: Verify ARMv6
         env:
-          VERSION: ${{ steps.version.outputs.value }}
+          SYSROOT: ${{ github.workspace }}/rootfs
         run: |
           set -euo pipefail
-          bin=librespot/target/arm-unknown-linux-gnueabihf/release/librespot
+          bin=$SYSROOT/build/librespot-target/arm-unknown-linux-gnueabihf/release/librespot
           file "$bin"
-          readelf -A "$bin" | tee /dev/stderr | grep -q 'Tag_CPU_arch: v6'
+          readelf -A "$bin"
+          arch=$(readelf -A "$bin" | sed -n 's/^ *Tag_CPU_arch: *//p' | head -n1)
+          case ${arch:-none} in
+            v6|v6K|v6KZ)
+              echo "ARMv6 check OK: Tag_CPU_arch: $arch" ;;
+            *)
+              echo "::error file=$bin::librespot is not ARMv6: Tag_CPU_arch: ${arch:-missing} (expected v6, v6K or v6KZ)"
+              echo "The Pi Zero W (ARM1176) would crash with SIGILL on this binary." >&2
+              echo "At least one linked input is ARMv7 or newer; the diagnostic step lists them." >&2
+              exit 1 ;;
+          esac
+
+      - name: Smoke-test and package librespot
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+          SYSROOT: ${{ github.workspace }}/rootfs
+        run: |
+          set -euo pipefail
+          bin=$SYSROOT/build/librespot-target/arm-unknown-linux-gnueabihf/release/librespot
           sudo install -m 755 "$bin" rootfs/usr/local/bin/librespot
 
           sudo -E bash packaging/with-chroot.sh rootfs \
@@ -234,6 +290,32 @@ jobs:
           staging=$(mktemp -d)
           install -Dm755 "$bin" "$staging/usr/local/bin/librespot"
           bash packaging/make-deb.sh librespot "$VERSION" "$staging" "$deps" dist-librespot
+
+      # Runs only after a failure (the ARMv6 check above or the smoke test).
+      # Names every rlib member and toolchain startup object that is not ARMv6
+      # instead of guessing which input raised the attribute.
+      - name: Diagnose non-ARMv6 inputs
+        if: failure()
+        continue-on-error: true
+        env:
+          SYSROOT: ${{ github.workspace }}/rootfs
+        run: |
+          set -uo pipefail
+          stddir=$(rustc --print target-libdir --target arm-unknown-linux-gnueabihf || true)
+          bash packaging/diagnose-arch.sh \
+            "$SYSROOT/build/librespot-target/arm-unknown-linux-gnueabihf/release/librespot" \
+            "$SYSROOT/build/librespot-target/arm-unknown-linux-gnueabihf/release" \
+            "$stddir" \
+            "$SYSROOT"
+
+      - name: Unmount the Rust toolchain from the rootfs
+        if: always()
+        run: |
+          set -uo pipefail
+          rootfs=$GITHUB_WORKSPACE/rootfs
+          for d in "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"; do
+            sudo umount "$rootfs$d" 2>/dev/null || true
+          done
 
       - uses: actions/upload-artifact@v4
         with:
