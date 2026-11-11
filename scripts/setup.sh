@@ -30,7 +30,7 @@ LIBRESPOT_VERSION=${LIBRESPOT_VERSION:-0.8.0}
 LIBRESPOT_BIN=${LIBRESPOT_BIN:-}
 
 NQPTP_REF=1.2.9
-SHAIRPORT_REF=5.6.2   # ponytail: pinned by hand; phase 2 = automated update mechanism
+SHAIRPORT_REF=5.6.3   # ponytail: pinned by hand; phase 2 = automated update mechanism
 
 # Rendering, users, DAC volume, boot trimming and unit state live in one place:
 # the same multiroom-configure command the multiroom-endpoint package installs.
