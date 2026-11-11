@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+# shairport-sync: AirPlay 2 receiver. AirPlay 2 needs nqptp running.
+description="Shairport Sync AirPlay 2 receiver"
+
+command="/usr/local/bin/shairport-sync"
+command_user="shairport-sync:audio"
+supervisor="supervise-daemon"
+respawn_delay=10
+respawn_max=0
+pidfile="/run/${RC_SVCNAME}.pid"
+
+depend() {
+    need net
+    need nqptp
+    use avahi-daemon
+}
+
+start_pre() {
+    checkpath -d -o root -g audio -m 0775 /run/multiroom
+    checkpath -f -o root -g audio -m 0664 /run/multiroom/owner
+}

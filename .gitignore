@@ -1,6 +1,10 @@
 # Per-device configuration; copy config/endpoint.env.example and edit.
 config/endpoint.env
 
+# Alpine per-device inputs and the generated apkovl (contains the Wi-Fi PSK).
+alpine/endpoint.env
+alpine/multiroom.apkovl.tar.gz
+
 # Secrets and machine-local data. Never commit these.
 .env*
 *.local

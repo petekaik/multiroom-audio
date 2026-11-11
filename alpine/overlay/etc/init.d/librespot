@@ -1,0 +1,23 @@
+#!/sbin/openrc-run
+# librespot: Spotify Connect receiver.
+#
+# The command is a render-time launcher because OpenRC splits command_args on
+# whitespace; a DEVICE_NAME containing spaces cannot be passed through it.
+description="librespot Spotify Connect receiver"
+
+command="/usr/local/libexec/multiroom/librespot"
+command_user="librespot:audio"
+supervisor="supervise-daemon"
+respawn_delay=10
+respawn_max=0
+pidfile="/run/${RC_SVCNAME}.pid"
+
+depend() {
+    need net
+}
+
+start_pre() {
+    checkpath -d -o librespot -g audio -m 0755 /var/cache/librespot
+    checkpath -d -o root -g audio -m 0775 /run/multiroom
+    checkpath -f -o root -g audio -m 0664 /run/multiroom/owner
+}

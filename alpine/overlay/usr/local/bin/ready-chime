@@ -1,0 +1,11 @@
+#!/bin/sh
+# Boot sound: chime when all audio services are up, low double beep if not
+# within 3 min. Ported from config/ready-chime (OpenRC status).
+for i in $(seq 1 90); do
+  ok=1; for s in nqptp shairport-sync librespot; do
+    rc-service "$s" status >/dev/null 2>&1 || ok=0
+  done
+  [ "$ok" = 1 ] && { sleep 3; exec aplay -q -D default /usr/local/share/multiroom/ready.wav; }
+  sleep 2
+done
+exec aplay -q -D default /usr/local/share/multiroom/fail.wav

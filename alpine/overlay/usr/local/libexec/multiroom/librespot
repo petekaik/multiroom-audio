@@ -1,0 +1,19 @@
+#!/bin/sh
+# librespot launcher, rendered per device. The advertised name may contain
+# spaces, which OpenRC's command_args cannot carry, so the argument list is
+# built here instead. The name is read as data, never evaluated as shell.
+# Flags mirror config/librespot.service.
+name=
+[ -r /etc/multiroom/device-name ] && IFS= read -r name </etc/multiroom/device-name
+[ -n "$name" ] || name=$(hostname)
+exec /usr/local/bin/librespot \
+  --name "$name" \
+  --backend alsa \
+  --device default \
+  --bitrate "@SPOTIFY_BITRATE@" \
+  --initial-volume 75 \
+  --device-type speaker \
+  --volume-range 40 \
+  --cache /var/cache/librespot \
+  --disable-audio-cache \
+  --onevent "/usr/local/bin/audio-claim spotify"

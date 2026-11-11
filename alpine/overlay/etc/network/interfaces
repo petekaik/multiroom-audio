@@ -1,0 +1,3 @@
+# WiFi is handled by the wpa_supplicant and dhcpcd services, not ifupdown.
+auto lo
+iface lo inet loopback

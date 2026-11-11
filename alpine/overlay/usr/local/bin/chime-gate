@@ -1,0 +1,12 @@
+#!/bin/sh
+# Run before ready-chime: exit 0 = play the chime, non-zero = stay silent.
+# Ported from config/chime-gate. The flags live on the persistent boot
+# partition (the image mounts it at /boot; override with MULTIROOM_STATE_DIR)
+# because diskless mode rebuilds everything else in RAM at boot.
+D=${MULTIROOM_STATE_DIR:-/boot}
+[ -e "$D/multiroom-update-pending" ] && exit 1
+if [ -e "$D/multiroom-silent-boot" ]; then
+  rm -f "$D/multiroom-silent-boot"
+  exit 1
+fi
+exit 0
