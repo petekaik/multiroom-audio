@@ -1,0 +1,2 @@
+# Standard Alpine arguments, plus the only wireless interface on a Zero W.
+wpa_supplicant_args="-B -M -i wlan0 -c /etc/wpa_supplicant/wpa_supplicant.conf"

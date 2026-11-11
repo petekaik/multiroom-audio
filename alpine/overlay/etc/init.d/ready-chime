@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+# Oneshot: chime once the audio services are up. chime-gate returns non-zero
+# on an automatic-update reboot, where the chime stays silent.
+description="Play a chime when the audio endpoint is ready"
+
+depend() {
+    after nqptp shairport-sync librespot
+    use avahi-daemon
+}
+
+start() {
+    if /usr/local/bin/chime-gate; then
+        ebegin "Playing the ready chime"
+        /usr/local/bin/ready-chime
+        eend $?
+    else
+        einfo "Silent boot (automatic update)"
+    fi
+}

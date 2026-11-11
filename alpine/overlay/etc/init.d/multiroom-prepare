@@ -1,0 +1,28 @@
+#!/sbin/openrc-run
+# Create the unprivileged service users and the directories the daemons share.
+# Diskless Alpine rebuilds /etc and /var each boot, so this runs every boot
+# before anything that needs them.
+description="Prepare multiroom audio users and directories"
+
+depend() {
+    need localmount
+    before nqptp shairport-sync librespot ready-chime
+}
+
+start() {
+    ebegin "Preparing multiroom audio users"
+    grep -q '^audio:' /etc/group || addgroup -S audio
+    add_service_user librespot &&
+        add_service_user shairport-sync &&
+        checkpath -d -o librespot -g audio -m 0755 /var/cache/librespot &&
+        checkpath -d -o root -g audio -m 0775 /run/multiroom &&
+        checkpath -f -o root -g audio -m 0664 /run/multiroom/owner
+    eend $?
+}
+
+# librespot and shairport-sync only need group audio (the DAC); no login
+# shell, no home directory, no password.
+add_service_user() {
+    grep -q "^$1:" /etc/passwd && return 0
+    adduser -S -D -H -s /sbin/nologin -G audio "$1"
+}

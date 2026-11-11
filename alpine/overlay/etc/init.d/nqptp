@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+# nqptp: AirPlay 2 timing daemon. It binds the PTP ports, so it stays root.
+description="nqptp AirPlay 2 timing daemon"
+
+command="/usr/local/bin/nqptp"
+supervisor="supervise-daemon"
+respawn_delay=10
+respawn_max=0
+pidfile="/run/${RC_SVCNAME}.pid"
+
+depend() {
+    after net
+}

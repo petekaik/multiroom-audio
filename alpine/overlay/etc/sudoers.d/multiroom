@@ -1,0 +1,4 @@
+# audio-claim restarts the other player through sudo. Paths are Alpine/OpenRC
+# (the systemd build uses /usr/bin/systemctl).
+librespot ALL=(root) NOPASSWD: /sbin/rc-service shairport-sync restart
+shairport-sync ALL=(root) NOPASSWD: /sbin/rc-service librespot restart
