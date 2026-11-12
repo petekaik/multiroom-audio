@@ -37,7 +37,7 @@ if [ "${BUILD_IN_CONTAINER:-}" = 1 ]; then
 
   if [ "$use_pkgs" = 0 ]; then
     apk add build-base autoconf automake libtool pkgconf gettext-dev shadow \
-      alsa-lib-dev avahi-dev openssl-dev soxr-dev libplist-dev libsodium-dev \
+      alsa-lib-dev avahi-dev openssl-dev soxr-dev libplist-dev libplist-util libsodium-dev \
       libgcrypt-dev ffmpeg-dev util-linux-dev popt-dev libconfig-dev glib-dev
     rm -rf /src
     mkdir -p /src
@@ -101,8 +101,9 @@ if [ "${BUILD_IN_CONTAINER:-}" = 1 ]; then
   if [ -d "$STAGE/lib" ]; then dirs="$dirs lib"; fi
   # shellcheck disable=SC2086
   tar -C "$STAGE" -czf "$tarball" $dirs
+  listing=$(tar -tzf "$tarball")
   for b in nqptp shairport-sync; do
-    if ! tar -tzf "$tarball" | grep -qE "/$b$"; then
+    if ! printf '%s\n' "$listing" | grep -qE "/$b\$"; then
       echo "tarball lacks $b" >&2
       exit 1
     fi
