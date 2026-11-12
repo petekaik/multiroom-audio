@@ -26,7 +26,7 @@ to_networkd() {
   if [[ $psk =~ ^[0-9a-fA-F]{64}$ ]]; then pskv=$psk; else pskv="\"$psk\""; fi
   (umask 077; printf 'ctrl_interface=DIR=/run/wpa_supplicant GROUP=netdev\ncountry=%s\nnetwork={\n  ssid="%s"\n  psk=%s\n  key_mgmt=WPA-PSK\n}\n' \
     "$cc" "$ssid" "$pskv" >/etc/wpa_supplicant/wpa_supplicant-wlan0.conf)
-  printf '[Match]\nName=wlan0\n\n[Network]\nDHCP=ipv4\nIPv6AcceptRA=no\nLinkLocalAddressing=ipv6\n' >/etc/systemd/network/25-wlan0.network
+  printf '[Match]\nName=wlan0\n\n[Network]\nDHCP=ipv4\nIPv6AcceptRA=no\nLinkLocalAddressing=ipv6\n\n[DHCPv4]\nClientIdentifier=mac\n' >/etc/systemd/network/25-wlan0.network
   # Load the Wi-Fi driver ourselves: left to udev coldplug on a single core it arrives ~15 s late.
   printf 'brcmfmac\n' >/etc/modules-load.d/multiroom-wifi.conf
   install -d /etc/systemd/system/wpa_supplicant@wlan0.service.d
