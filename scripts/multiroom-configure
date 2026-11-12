@@ -64,9 +64,14 @@ AUTO_OS_UPDATES=${AUTO_OS_UPDATES:-yes}
 APT_REPO_URL=${APT_REPO_URL:-https://gitpages.morgeweb.com/multiroom-audio-apt}
 APT_KEYRING=${APT_KEYRING:-$(root_path /usr/share/multiroom/multiroom-archive.gpg)}
 BOOT_TRIM=${BOOT_TRIM:-yes}
+NETWORK_BACKEND=${NETWORK_BACKEND:-nm}
 
 case $DEVICE_NAME in
   *'"'*) die "DEVICE_NAME must not contain double quotes" ;;
+esac
+case $NETWORK_BACKEND in
+  nm | networkd) ;;
+  *) die "NETWORK_BACKEND must be nm or networkd" ;;
 esac
 case $UPDATE_CHANNEL in
   off | stable | canary) ;;
@@ -178,6 +183,10 @@ fi
 
 if [ "$BOOT_TRIM" = yes ] && [ -x /usr/local/bin/boot-trim.sh ]; then
   /usr/local/bin/boot-trim.sh || say "warning: boot-trim.sh failed"
+fi
+
+if [ -x /usr/local/bin/net-backend.sh ]; then
+  /usr/local/bin/net-backend.sh "$NETWORK_BACKEND" || say "warning: net-backend.sh $NETWORK_BACKEND failed (network left as is)"
 fi
 
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then

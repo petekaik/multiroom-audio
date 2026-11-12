@@ -23,7 +23,7 @@ stage_file() {
 }
 
 # Helper scripts. The paths are the ones the units and setup.sh already call.
-for s in audio-claim ready-chime chime-gate boot-trim.sh zero-tuning.sh; do
+for s in audio-claim ready-chime chime-gate boot-trim.sh zero-tuning.sh net-backend.sh; do
   stage_file 755 "$here/config/$s" "/usr/local/bin/$s"
 done
 for s in multiroom-update readonly-root.sh wifi-to-keyfile.sh multiroom-configure; do

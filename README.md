@@ -387,6 +387,13 @@ native NetworkManager keyfile without printing the password; reboot, confirm
 move the netplan file aside (it is kept in `/root/netplan-backup`). Do this once, by hand, with an SD-card
 reader within reach. Do not mask the netplan generator or remove `netplan.io` (it takes NetworkManager with it).
 
+**Faster still: `NETWORK_BACKEND=networkd`.** Set it in `/etc/multiroom/endpoint.env` (after the keyfile step above, in a
+maintenance boot) and `multiroom-configure` runs `net-backend.sh`: NetworkManager is replaced by `systemd-networkd` +
+`wpa_supplicant@wlan0`, the Wi-Fi driver is loaded early, and Wi-Fi power save stays off. Measured on a Zero W: boot
+1:32 -> 1:13, shairport-sync starts ~8 s earlier. It is not the default. Safety net: if there is no default route 2 minutes
+after boot, `net-fallback.service` starts NetworkManager again (runtime only), so a bad Wi-Fi profile does not strand the
+device. `NETWORK_BACKEND=nm` and a maintenance boot switch back. The remaining boot time is mostly SD-card reads and the single core.
+
 ## 11. Troubleshooting
 
 | Symptom | What to check |
