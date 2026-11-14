@@ -130,7 +130,7 @@ build() {
   sudo systemctl enable --now nqptp
   clone shairport-sync "$SHAIRPORT_REF"
   (cd "$SRC/shairport-sync" && autoreconf -fi && ./configure --sysconfdir=/etc --with-alsa --with-avahi \
-     --with-ssl=openssl --with-soxr --with-airplay-2 --with-systemd-startup && make && sudo make install)
+     --with-ssl=openssl --with-soxr --with-airplay-2 --with-dbus-interface --with-mpris-interface --with-systemd-startup && make && sudo make install)
   # Also renders /etc/shairport-sync.conf and enables shairport-sync.
   configure
   shairport-sync -V
