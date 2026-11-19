@@ -44,13 +44,14 @@ if command -v dpkg-deb >/dev/null 2>&1; then
   dpkg-deb -x "$deb" "$root"
 
   for s in audio-claim ready-chime chime-gate multiroom-update readonly-root.sh \
-    boot-trim.sh zero-tuning.sh wifi-to-keyfile.sh multiroom-configure; do
+    boot-trim.sh zero-tuning.sh wifi-to-keyfile.sh multiroom-configure librespot-watchdog; do
     expect_file "$root" 755 "/usr/local/bin/$s"
   done
   for w in ready.wav fail.wav; do
     expect_file "$root" 644 "/usr/local/share/multiroom/$w"
   done
-  for u in ready-chime.service multiroom-update.service multiroom-update-check.service; do
+  for u in ready-chime.service multiroom-update.service multiroom-update-check.service \
+    librespot-watchdog.service librespot-watchdog.timer; do
     expect_file "$root" 644 "/etc/systemd/system/$u"
   done
   expect_file "$root" 440 /etc/sudoers.d/multiroom

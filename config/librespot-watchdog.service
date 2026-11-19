@@ -1,0 +1,6 @@
+[Unit]
+Description=Restart librespot if it lost its Spotify connections
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/librespot-watchdog

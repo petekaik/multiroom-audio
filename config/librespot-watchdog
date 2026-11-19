@@ -1,0 +1,27 @@
+#!/bin/sh
+# Restart librespot when it is logged in but has lost its Spotify connections.
+# librespot 0.8.0 can drop its dealer websocket after a DNS or network outage and
+# never reconnect (librespot-org/librespot#1700); the device then vanishes from
+# Spotify Connect while the process keeps running. A healthy logged-in librespot
+# holds two TCP connections: the access point and the dealer.
+# ponytail: connection count, not protocol state; drop this once #1834 is released.
+set -u
+
+pid=$(systemctl show -p MainPID --value librespot.service)
+[ "${pid:-0}" -gt 0 ] || exit 0
+# Not logged in: discovery only, no connections expected.
+[ -s /var/cache/librespot/credentials.json ] || exit 0
+# Give a fresh start time to connect.
+started=$(systemctl show -p ActiveEnterTimestampMonotonic --value librespot.service)
+now=$(cut -d' ' -f1 /proc/uptime | cut -d. -f1)
+[ $((now - ${started:-0} / 1000000)) -ge 300 ] || exit 0
+
+conns() { ss -tnpH state established | grep -c "pid=$pid,"; }
+[ "$(conns)" -ge 2 ] && exit 0
+# Ride out a short Wi-Fi blip before acting.
+sleep 60
+n=$(conns)
+[ "$n" -ge 2 ] && exit 0
+
+logger -t librespot-watchdog "librespot has $n Spotify connections, restarting"
+systemctl restart librespot.service

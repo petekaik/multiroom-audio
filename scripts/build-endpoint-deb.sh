@@ -23,7 +23,7 @@ stage_file() {
 }
 
 # Helper scripts. The paths are the ones the units and setup.sh already call.
-for s in audio-claim ready-chime chime-gate boot-trim.sh zero-tuning.sh net-backend.sh; do
+for s in audio-claim ready-chime chime-gate boot-trim.sh zero-tuning.sh net-backend.sh librespot-watchdog; do
   stage_file 755 "$here/config/$s" "/usr/local/bin/$s"
 done
 for s in multiroom-update readonly-root.sh wifi-to-keyfile.sh multiroom-configure; do
@@ -37,7 +37,7 @@ stage_file 644 "$here/config/fail.wav" /usr/local/share/multiroom/fail.wav
 # Static units. librespot.service, the update timer, /etc/asound.conf and
 # /etc/shairport-sync.conf are per-device templates, rendered by
 # multiroom-configure.
-for u in ready-chime.service multiroom-update.service multiroom-update-check.service; do
+for u in ready-chime.service multiroom-update.service multiroom-update-check.service librespot-watchdog.service librespot-watchdog.timer; do
   stage_file 644 "$here/config/$u" "/etc/systemd/system/$u"
 done
 
