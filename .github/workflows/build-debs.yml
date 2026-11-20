@@ -33,6 +33,9 @@ on:
       - scripts/setup.sh
       - scripts/multiroom-configure
       - scripts/build-endpoint-deb.sh
+      - scripts/multiroom-update
+      - scripts/readonly-root.sh
+      - scripts/wifi-to-keyfile.sh
       - config/**
       - packaging/**
       - .github/workflows/build-debs.yml
