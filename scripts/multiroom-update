@@ -320,7 +320,7 @@ apply_main() {
 }
 
 cmd_check() {
-  local force=no pkgs cand_hash attempts completed pending_attempts
+  local force=no pkgs cand_hash attempts completed pending_attempts apt_tmp
   while [ "$#" -gt 0 ]; do
     case $1 in
       --force) force=yes ;;
@@ -342,6 +342,22 @@ cmd_check() {
     exit 0
   fi
 
+  # The check runs on the read-only root, whose writes land in a small RAM
+  # overlay: keep apt's lists compressed in a scratch dir, skip the binary caches,
+  # and delete it all afterwards.
+  apt_tmp=$(mktemp -d)
+  trap "rm -rf '$apt_tmp'" EXIT
+  mkdir -p "$apt_tmp/lists/partial"
+  chmod 755 "$apt_tmp" "$apt_tmp/lists"
+  chown _apt "$apt_tmp/lists/partial" 2>/dev/null || true
+  export APT_CONFIG="$apt_tmp/apt.conf"
+  cat >"$APT_CONFIG" <<CONF
+Dir::State::lists "$apt_tmp/lists/";
+Dir::Cache::pkgcache "";
+Dir::Cache::srcpkgcache "";
+Acquire::GzipIndexes "true";
+Acquire::CompressionTypes::Order:: "xz";
+CONF
   apt-get update || die "apt-get update failed"
 
   if ! pkgs=$(pending_packages); then
