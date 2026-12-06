@@ -134,14 +134,17 @@ jobs:
           fi
           cargo audit --version
 
-      # Report only. This never runs `cargo update` or edits Cargo.lock.
-      - name: Run cargo audit
+      # Patch advisories on crates the armhf build compiles, then report what
+      # remains. The patched lock file is not committed; build-debs.yml applies
+      # the same updates when it builds the shipped binary.
+      - name: Patch built crates and audit
         id: audit
         env:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           set -euo pipefail
-          ( cd librespot-src && cargo audit --json ) > audit.json || true
+          ( cd librespot-src && bash "$GITHUB_WORKSPACE/packaging/librespot-deps.sh" )
+          cp librespot-src/librespot-audit.json audit.json
           python3 - <<'PY'
           import json
           import os
@@ -172,14 +175,19 @@ jobs:
               )
           body = [
               f"`cargo audit` reported {count} vulnerability finding(s) for librespot {version} "
-              f"(pinned tag `v{version}`).",
+              f"(pinned tag `v{version}`) in crates the armhf build compiles.",
+              "",
+              "Only crates the build links are listed; crates outside the build graph "
+              "(for example openssl, which only the default features pull in) cannot ship. "
+              "The lock file is patched with semver-compatible updates first; what remains "
+              "needs a newer upstream librespot or a change outside semver.",
               "",
               "| Advisory | Package | Title | Details |",
               "|---|---|---|---|",
               *rows,
               "",
               "This issue is updated in place on each run; it is not closed automatically.",
-              "No lock file is changed by this workflow.",
+              "The patched lock file is not committed.",
           ]
           with open("issue-body.md", "w", encoding="utf-8") as f:
               f.write("\n".join(body) + "\n")

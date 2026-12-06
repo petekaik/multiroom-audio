@@ -188,6 +188,20 @@ jobs:
           sudo apt-get install -y --no-install-recommends pkg-config
           rustup target add arm-unknown-linux-gnueabihf
 
+      # librespot-deps.sh runs cargo audit, so the shipped binary gets the
+      # semver-compatible fixes for advisories on the crates it links.
+      - name: Cache cargo-audit
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin
+          key: cargo-audit-${{ runner.os }}-v1
+
+      - name: Install cargo-audit
+        run: |
+          if ! command -v cargo-audit >/dev/null 2>&1; then
+            cargo install cargo-audit --locked
+          fi
+
       # Rust's prebuilt arm-unknown-linux-gnueabihf std rlibs live outside the
       # rootfs but rustc passes their host paths to the linker. Bind-mount them
       # at the same path so the chroot linker can read them. The rootfs itself
@@ -270,9 +284,13 @@ jobs:
           export AR_arm_unknown_linux_gnueabihf=ar
           export CARGO_TARGET_ARM_UNKNOWN_LINUX_GNUEABIHF_LINKER="$GITHUB_WORKSPACE/cross/armv6-gcc"
 
+          # Patch advisories on crates this binary links, then build with the
+          # same feature list the audit used (packaging/pins.sh).
+          features=$(bash "$GITHUB_WORKSPACE/packaging/pins.sh" librespot-features)
+          bash "$GITHUB_WORKSPACE/packaging/librespot-deps.sh" "$TARGET"
           cargo build --release --target "$TARGET" \
             --no-default-features \
-            --features 'rustls-tls-webpki-roots alsa-backend with-avahi'
+            --features "$features"
 
       # The ELF Tag_CPU_arch is the maximum over every linked input, so the
       # final binary reads v7 even though ring is safe: ring's ARM asm includes

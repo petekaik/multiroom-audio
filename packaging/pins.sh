@@ -4,7 +4,7 @@
 # (falling back to config/endpoint.env.example). CI and
 # scripts/package-binaries.sh call this; no version is hard-coded here.
 #
-# usage: packaging/pins.sh nqptp-ref|shairport-ref|librespot-version|endpoint-version
+# usage: packaging/pins.sh nqptp-ref|shairport-ref|librespot-version|endpoint-version|librespot-features
 #        packaging/pins.sh deb-version nqptp|shairport-sync|librespot|endpoint
 #        packaging/pins.sh configure-flags nqptp|shairport-sync
 #
@@ -84,8 +84,13 @@ case ${1:-} in
       *) echo "usage: $0 configure-flags nqptp|shairport-sync" >&2; exit 2 ;;
     esac
     ;;
+  # The one feature list for the shipped binary: build-debs.yml builds with it
+  # and packaging/librespot-deps.sh audits the same graph.
+  librespot-features)
+    printf '%s\n' 'rustls-tls-webpki-roots alsa-backend with-avahi'
+    ;;
   *)
-    echo "usage: $0 nqptp-ref|shairport-ref|librespot-version|endpoint-version|deb-version <pkg>|configure-flags <project>" >&2
+    echo "usage: $0 nqptp-ref|shairport-ref|librespot-version|endpoint-version|librespot-features|deb-version <pkg>|configure-flags <project>" >&2
     exit 2
     ;;
 esac
