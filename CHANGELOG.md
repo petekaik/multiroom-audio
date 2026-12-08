@@ -4,6 +4,10 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## Unreleased
 
+### Added
+- CI: a `pull_request` workflow runs ShellCheck over `scripts/` and the endpoint
+  package and pin-bump tests.
+
 ### Changed
 - librespot: the security audit now covers only the crates the armhf build ships
   (`cargo tree -e normal` with the build's own feature list), and those crates get

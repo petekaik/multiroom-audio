@@ -145,7 +145,7 @@ apt_sign_release() {
 # pool files, run apt-ftparchive packages over the stage and release over the
 # result, then sign. No Valid-Until: endpoints may be offline for a long time.
 apt_regenerate_suite() {
-  local repo=$1 suite=$2 file stage base release_tmp rel at all
+  local repo=$1 suite=$2 file stage base release_tmp rel all
   apt_check_suite "$suite"
   file=$(apt_suite_file "$repo" "$suite")
   [ -f "$file" ] || apt_die "missing $file"
@@ -160,7 +160,7 @@ apt_regenerate_suite() {
   : >"$base/main/binary-$APT_ARCH/Packages"
   : >"$base/main/binary-$APT_ALL_ARCH/Packages"
 
-  while IFS=$'\t' read -r rel at; do
+  while IFS=$'\t' read -r rel _; do
     [ -n "$rel" ] || continue
     if [ ! -f "$repo/$rel" ]; then
       rm -rf "$stage" "$release_tmp"

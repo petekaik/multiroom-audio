@@ -4,7 +4,8 @@
 # Tested on Raspberry Pi OS trixie, Pi Zero W. Keep an SD-card reader handy the first time.
 # Reversible: the netplan file is moved to /root/netplan-backup, move it back to /etc/netplan to undo.
 set -eu
-src=$(ls /run/NetworkManager/system-connections/netplan-wlan0-*.nmconnection 2>/dev/null | head -1)
+src=$(find /run/NetworkManager/system-connections -maxdepth 1 \
+  -name 'netplan-wlan0-*.nmconnection' 2>/dev/null | head -1)
 [ -n "$src" ] || { echo "no netplan WiFi profile found (already converted?)"; exit 0; }
 dst=/etc/NetworkManager/system-connections/wifi.nmconnection
 sed -e 's/^id=.*/id=wifi/' -e "s/^uuid=.*/uuid=$(cat /proc/sys/kernel/random/uuid)/" "$src" > "$dst"
