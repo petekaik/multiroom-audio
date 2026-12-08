@@ -12,6 +12,11 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 - The librespot feature list lives in one place, `packaging/pins.sh`.
 
 ### Fixed
+- `multiroom-update apply` installs the `multiroom-*` packages first and runs the OS
+  `dist-upgrade` after them. Since 5 Dec the Raspbian redirector sent the openssl
+  3.5.10 download to a mirror that times out, which failed the whole upgrade and
+  held matkakajari on 1.0-19. A failed OS upgrade now logs `os-failed(<exit>)` and
+  keeps the multiroom packages. Issue #6.
 - `multiroom-update apply` writes the output of `apt-get update` and the package
   upgrade to `/boot/firmware/multiroom-update-apt.log`, overwritten on every run, and
   the summary records `failed(apt-update:<exit>)` or `failed(upgrade:<exit>)`. The

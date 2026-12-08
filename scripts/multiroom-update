@@ -219,13 +219,16 @@ restore_binaries() { # restore_binaries <timestamp>
 # dpkg replaces files by rename, so a running multiroom-update keeps its old
 # inode while it upgrades multiroom-endpoint; the new script takes effect on the
 # next run (the maintenance boot reboots anyway).
-upgrade() {
-  local opts=(-y -o Dpkg::Options::=--force-confold)
-  if [ "$AUTO_OS_UPDATES" = yes ]; then
-    DEBIAN_FRONTEND=noninteractive apt-get "${opts[@]}" dist-upgrade
-  else
-    DEBIAN_FRONTEND=noninteractive apt-get "${opts[@]}" install --only-upgrade "${PACKAGES[@]}"
-  fi
+APT_OPTS=(-y -o Dpkg::Options::=--force-confold)
+
+upgrade_multiroom() {
+  DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install --only-upgrade "${PACKAGES[@]}"
+}
+
+# Runs after the multiroom packages, so a broken Raspbian mirror cannot hold
+# them back (issue #6: a dead redirect target for openssl failed every apply).
+upgrade_os() {
+  DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" dist-upgrade
 }
 
 health_check() {
@@ -283,7 +286,7 @@ finish() {
 }
 
 apply_main() {
-  local ts old_versions new_versions cand_hash result=ok rc
+  local ts old_versions new_versions cand_hash result=ok os_result="" rc
   ts=$(date +%Y%m%d-%H%M%S)
   cand_hash=$(pending_field hash)
   [ -n "$cand_hash" ] || cand_hash=unknown
@@ -299,10 +302,17 @@ apply_main() {
     rc=${PIPESTATUS[0]}
     log "FAIL: apt-get update failed (exit $rc)"
     result="failed(apt-update:$rc)"
-  elif ! upgrade 2>&1 | { tee -a "$APT_LOG" || true; } >&2; then
+  elif ! upgrade_multiroom 2>&1 | { tee -a "$APT_LOG" || true; } >&2; then
     rc=${PIPESTATUS[0]}
     log "FAIL: package upgrade failed (exit $rc)"
     result="failed(upgrade:$rc)"
+  elif [ "$AUTO_OS_UPDATES" = yes ] &&
+    ! upgrade_os 2>&1 | { tee -a "$APT_LOG" || true; } >&2; then
+    rc=${PIPESTATUS[0]}
+    # The multiroom packages are in; keep them unless the health check fails.
+    # Recording the hash still caps the retries of this candidate set at 3.
+    log "WARN: OS upgrade failed (exit $rc); multiroom packages kept"
+    os_result="os-failed($rc)"
   fi
 
   if [ "$result" = ok ]; then
@@ -316,6 +326,10 @@ apply_main() {
   if [ "$result" != ok ]; then
     restore_binaries "$ts"
     systemctl restart "${SERVICES[@]}" || true
+    printf '%s\n' "$cand_hash" >>"$FAILED"
+    sync
+  elif [ -n "$os_result" ]; then
+    result=$os_result
     printf '%s\n' "$cand_hash" >>"$FAILED"
     sync
   fi
