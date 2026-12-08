@@ -295,11 +295,11 @@ apply_main() {
   # The maintenance boot's journal is volatile, so keep the last apt run's
   # output on the boot partition. tee still sends it to the journal.
   : >"$APT_LOG" || true
-  if ! apt-get update 2>&1 | tee -a "$APT_LOG" >&2; then
+  if ! apt-get update 2>&1 | { tee -a "$APT_LOG" || true; } >&2; then
     rc=${PIPESTATUS[0]}
     log "FAIL: apt-get update failed (exit $rc)"
     result="failed(apt-update:$rc)"
-  elif ! upgrade 2>&1 | tee -a "$APT_LOG" >&2; then
+  elif ! upgrade 2>&1 | { tee -a "$APT_LOG" || true; } >&2; then
     rc=${PIPESTATUS[0]}
     log "FAIL: package upgrade failed (exit $rc)"
     result="failed(upgrade:$rc)"
