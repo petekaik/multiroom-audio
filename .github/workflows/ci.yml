@@ -12,7 +12,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: ShellCheck
-        run: shellcheck -x --source-path=SCRIPTDIR scripts/*
+        # SC2015: the scripts use `test && test || die` and `cmd && cmd || true` on
+        # purpose; ShellCheck 0.9 on this runner flags them, 0.10+ does not.
+        run: shellcheck -x --source-path=SCRIPTDIR -e SC2015 scripts/*
       - name: Test the endpoint package and pin bumping
         run: |
           bash scripts/test-endpoint-package.sh
