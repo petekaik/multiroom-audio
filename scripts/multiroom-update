@@ -366,6 +366,9 @@ cmd_check() {
   # overlay: keep apt's lists compressed in a scratch dir, skip the binary caches,
   # and delete it all afterwards.
   apt_tmp=$(mktemp -d)
+  # apt_tmp is local to this function, so expand it now; the trap fires after
+  # the function returns, when the variable is gone.
+  # shellcheck disable=SC2064
   trap "rm -rf '$apt_tmp'" EXIT
   mkdir -p "$apt_tmp/lists/partial"
   chmod 755 "$apt_tmp" "$apt_tmp/lists"

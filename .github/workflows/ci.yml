@@ -1,0 +1,21 @@
+name: ci
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: ShellCheck
+        # SC2015: the scripts use `test && test || die` and `cmd && cmd || true` on
+        # purpose; ShellCheck 0.9 on this runner flags them, 0.10+ does not.
+        run: shellcheck -x --source-path=SCRIPTDIR -e SC2015 scripts/*
+      - name: Test the endpoint package and pin bumping
+        run: |
+          bash scripts/test-endpoint-package.sh
+          bash scripts/test-bump-pins.sh

@@ -124,7 +124,7 @@ base() {
 
 build() {
   deps
-  clone() { [ -d "$SRC/$1" ] || git clone https://github.com/mikebrady/$1 "$SRC/$1"; git -C "$SRC/$1" fetch -q --tags; git -C "$SRC/$1" checkout -q "$2"; }
+  clone() { [ -d "$SRC/$1" ] || git clone https://github.com/mikebrady/"$1" "$SRC/$1"; git -C "$SRC/$1" fetch -q --tags; git -C "$SRC/$1" checkout -q "$2"; }
   clone nqptp "$NQPTP_REF"
   (cd "$SRC/nqptp" && autoreconf -fi && ./configure --with-systemd-startup && make && sudo make install)
   sudo systemctl enable --now nqptp
