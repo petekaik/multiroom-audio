@@ -27,9 +27,12 @@ covers the device side only: how it is configured and what it does.
 6. On the writable boot, `multiroom-update.service` runs
    `multiroom-update apply` because the pending flag exists. `apply` backs up
    `/usr/local/bin/{librespot,shairport-sync,nqptp}` to
-   `/var/backups/multiroom/<timestamp>/`, then runs a full `dist-upgrade`
-   (`AUTO_OS_UPDATES=yes`) or `install --only-upgrade multiroom-*`
-   (`AUTO_OS_UPDATES=no`, which includes `multiroom-endpoint`). dpkg replaces
+   `/var/backups/multiroom/<timestamp>/`, then runs
+   `install --only-upgrade multiroom-*` (which includes `multiroom-endpoint`)
+   and, with `AUTO_OS_UPDATES=yes`, a full `dist-upgrade` after it. A failed
+   `dist-upgrade` keeps the new multiroom packages: the summary says
+   `os-failed(<exit>)` and the hash still counts toward the 3-attempt cap, so
+   a broken Raspbian mirror cannot hold the multiroom packages back. dpkg replaces
    the running script by rename, so a `multiroom-update` that upgrades its own
    package finishes on the old inode; the new script takes effect on the next
    run. The maintenance boot reboots anyway. The output of `apt-get update`
@@ -98,7 +101,7 @@ power cuts.
 |---|---|---|
 | `multiroom-update-pending` | `check` | `timestamp=<epoch>`, `attempts=<n>`, `hash=<sha256>`. Existence triggers the maintenance boot. Removed by `apply`. |
 | `multiroom-update-failed` | `apply`, `check` | One candidate hash per failed attempt. Three identical lines block that candidate set. |
-| `multiroom-update.log` | `apply` | One summary line per attempt: UTC time, `ok`/`failed`/`failed(apt-update:<exit>)`/`failed(upgrade:<exit>)`, old -> new versions of the three multiroom packages, short hash. Trimmed to the last 200 lines. |
+| `multiroom-update.log` | `apply` | One summary line per attempt: UTC time, `ok`/`failed`/`failed(apt-update:<exit>)`/`failed(upgrade:<exit>)`/`os-failed(<exit>)`, old -> new versions of the three multiroom packages, short hash. Trimmed to the last 200 lines. |
 | `multiroom-update-apt.log` | `apply` | Full output of `apt-get update` and the package upgrade from the last attempt, overwritten on every run. Read it when a summary says `failed(apt-update:...)` or `failed(upgrade:...)`. |
 
 Read them with, for example:
