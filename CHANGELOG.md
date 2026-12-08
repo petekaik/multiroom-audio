@@ -5,6 +5,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 ## Unreleased
 
 ### Added
+- CI: the shared Portfolio checks workflow runs on every pull request and on
+  pushes to master (README shape, no private addresses or secrets in tracked text).
 - CI: a `pull_request` workflow runs ShellCheck over `scripts/` and the endpoint
   package and pin-bump tests.
 
