@@ -32,7 +32,9 @@ covers the device side only: how it is configured and what it does.
    (`AUTO_OS_UPDATES=no`, which includes `multiroom-endpoint`). dpkg replaces
    the running script by rename, so a `multiroom-update` that upgrades its own
    package finishes on the old inode; the new script takes effect on the next
-   run. The maintenance boot reboots anyway.
+   run. The maintenance boot reboots anyway. The output of `apt-get update`
+   and of the upgrade is also written to
+   `/boot/firmware/multiroom-update-apt.log`.
 7. It restarts the three services, waits 8 s, and runs the same health check as
    `scripts/update-endpoint.sh`: all three units active, `shairport-sync -V`
    mentions `AirPlay2`, `librespot --version` runs, and mDNS advertises the
@@ -96,21 +98,23 @@ power cuts.
 |---|---|---|
 | `multiroom-update-pending` | `check` | `timestamp=<epoch>`, `attempts=<n>`, `hash=<sha256>`. Existence triggers the maintenance boot. Removed by `apply`. |
 | `multiroom-update-failed` | `apply`, `check` | One candidate hash per failed attempt. Three identical lines block that candidate set. |
-| `multiroom-update.log` | `apply` | One summary line per attempt: UTC time, `ok`/`failed`, old -> new versions of the three multiroom packages, short hash. Trimmed to the last 200 lines. |
+| `multiroom-update.log` | `apply` | One summary line per attempt: UTC time, `ok`/`failed`/`failed(apt-update:<exit>)`/`failed(upgrade:<exit>)`, old -> new versions of the three multiroom packages, short hash. Trimmed to the last 200 lines. |
+| `multiroom-update-apt.log` | `apply` | Full output of `apt-get update` and the package upgrade from the last attempt, overwritten on every run. Read it when a summary says `failed(apt-update:...)` or `failed(upgrade:...)`. |
 
 Read them with, for example:
 
 ```bash
 sudo cat /boot/firmware/multiroom-update-pending
 sudo tail -n 20 /boot/firmware/multiroom-update.log
+sudo cat /boot/firmware/multiroom-update-apt.log
 sudo cat /boot/firmware/multiroom-update-failed
 journalctl -t multiroom-update -b --no-pager
 journalctl -u multiroom-update -b --no-pager
 journalctl -u multiroom-update-check -b --no-pager
 ```
 
-The journal may be lost at reboot on the overlay root; the log under
-`/boot/firmware` is the durable record.
+The journal may be lost at reboot on the overlay root; the logs under
+`/boot/firmware` are the durable record.
 
 ## Run a check by hand
 
