@@ -22,6 +22,7 @@ PROG=multiroom-update
 PENDING=/boot/firmware/multiroom-update-pending
 FAILED=/boot/firmware/multiroom-update-failed
 LOG=/boot/firmware/multiroom-update.log
+APT_LOG=/boot/firmware/multiroom-update-apt.log
 LOCK=/run/lock/multiroom-update.lock
 BACKUP_ROOT=/var/backups/multiroom
 SERVICES=(nqptp shairport-sync librespot)
@@ -282,7 +283,7 @@ finish() {
 }
 
 apply_main() {
-  local ts old_versions new_versions cand_hash result=ok
+  local ts old_versions new_versions cand_hash result=ok rc
   ts=$(date +%Y%m%d-%H%M%S)
   cand_hash=$(pending_field hash)
   [ -n "$cand_hash" ] || cand_hash=unknown
@@ -291,12 +292,17 @@ apply_main() {
   log "applying candidate set ${cand_hash:0:12} (attempt $(pending_field attempts))"
   backup_binaries "$ts"
 
-  if ! apt-get update; then
-    log "FAIL: apt-get update failed"
-    result=failed
-  elif ! upgrade; then
-    log "FAIL: package upgrade failed"
-    result=failed
+  # The maintenance boot's journal is volatile, so keep the last apt run's
+  # output on the boot partition. tee still sends it to the journal.
+  : >"$APT_LOG" || true
+  if ! apt-get update 2>&1 | { tee -a "$APT_LOG" || true; } >&2; then
+    rc=${PIPESTATUS[0]}
+    log "FAIL: apt-get update failed (exit $rc)"
+    result="failed(apt-update:$rc)"
+  elif ! upgrade 2>&1 | { tee -a "$APT_LOG" || true; } >&2; then
+    rc=${PIPESTATUS[0]}
+    log "FAIL: package upgrade failed (exit $rc)"
+    result="failed(upgrade:$rc)"
   fi
 
   if [ "$result" = ok ]; then
@@ -307,7 +313,7 @@ apply_main() {
     fi
   fi
 
-  if [ "$result" = failed ]; then
+  if [ "$result" != ok ]; then
     restore_binaries "$ts"
     systemctl restart "${SERVICES[@]}" || true
     printf '%s\n' "$cand_hash" >>"$FAILED"
