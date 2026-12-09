@@ -382,6 +382,10 @@ Acquire::GzipIndexes "true";
 Acquire::CompressionTypes::Order:: "xz";
 CONF
   apt-get update || die "apt-get update failed"
+  # apt-get update exits 0 when every fetch fails (DNS down after a Wi-Fi
+  # reconnect, issue #6), which would read as "no updates pending".
+  compgen -G "$apt_tmp/lists/*multiroom-audio-apt*_Packages*" >/dev/null ||
+    die "no package lists from the multiroom apt repo; network down?"
 
   if ! pkgs=$(pending_packages); then
     die "apt-get -s dist-upgrade failed"
