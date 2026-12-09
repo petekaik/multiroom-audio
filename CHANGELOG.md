@@ -4,6 +4,11 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## Unreleased
 
+### Fixed
+- multiroom-update: the nightly check fails, instead of logging "no updates
+  pending", when apt fetched no lists from the multiroom repo (network down
+  during the check, issue #6).
+
 ### Added
 - CI: the shared Portfolio checks workflow runs on every pull request and on
   pushes to master (README shape, no private addresses or secrets in tracked text).
