@@ -9,6 +9,7 @@
 #   /etc/systemd/system/librespot.service
 #   /etc/systemd/system/multiroom-update-check.timer
 #   /etc/multiroom/update.env
+#   /etc/rsyslog.d/50-multiroom.conf (when LOG_HOST is set)
 # and, when UPDATE_CHANNEL is not off, the apt source and keyring.
 #
 # It also creates the librespot user and cache directory, applies the DAC
@@ -46,7 +47,8 @@ if [ "$SANDBOX" = no ]; then
   fi
 fi
 
-for t in asound.conf librespot.service shairport-sync.conf multiroom-update-check.timer; do
+for t in asound.conf librespot.service shairport-sync.conf multiroom-update-check.timer \
+  rsyslog-multiroom.conf; do
   [ -r "$TEMPLATES/$t" ] || die "missing template $TEMPLATES/$t"
 done
 
@@ -65,6 +67,7 @@ APT_REPO_URL=${APT_REPO_URL:-https://gitpages.morgeweb.com/multiroom-audio-apt}
 APT_KEYRING=${APT_KEYRING:-$(root_path /usr/share/multiroom/multiroom-archive.gpg)}
 BOOT_TRIM=${BOOT_TRIM:-yes}
 NETWORK_BACKEND=${NETWORK_BACKEND:-nm}
+LOG_HOST=${LOG_HOST:-}
 
 case $DEVICE_NAME in
   *'"'*) die "DEVICE_NAME must not contain double quotes" ;;
@@ -85,6 +88,12 @@ case $UPDATE_WINDOW_HOUR in
   '' | *[!0-9]*) die "UPDATE_WINDOW_HOUR must be an hour 0-23" ;;
 esac
 [ "$UPDATE_WINDOW_HOUR" -le 23 ] || die "UPDATE_WINDOW_HOUR must be 0-23"
+if [ -n "$LOG_HOST" ]; then
+  # rsyslog reads the rendered line as syntax, and the port is appended.
+  case $LOG_HOST in
+    *[!A-Za-z0-9.:-]*) die "LOG_HOST must be a hostname or address" ;;
+  esac
+fi
 
 # Render the templates with sed (no templating dependency). Escape the sed
 # replacement metacharacters so values like "Kitchen & Hall" survive.
@@ -97,12 +106,16 @@ render() {
     -e "s|@DAC_MIXER@|$(esc "$DAC_MIXER")|g" \
     -e "s|@DAC_VOLUME@|$(esc "$DAC_VOLUME")|g" \
     -e "s|@SPOTIFY_BITRATE@|$(esc "$SPOTIFY_BITRATE")|g" \
-    -e "s|@UPDATE_WINDOW_HOUR@|$(esc "$UPDATE_WINDOW_HOUR")|g" "$1" >"$2"
+    -e "s|@UPDATE_WINDOW_HOUR@|$(esc "$UPDATE_WINDOW_HOUR")|g" \
+    -e "s|@LOG_HOST@|$(esc "$LOG_HOST")|g" "$1" >"$2"
 }
 render "$TEMPLATES/asound.conf" "$REND/asound.conf"
 render "$TEMPLATES/librespot.service" "$REND/librespot.service"
 render "$TEMPLATES/shairport-sync.conf" "$REND/shairport-sync.conf"
 render "$TEMPLATES/multiroom-update-check.timer" "$REND/multiroom-update-check.timer"
+if [ -n "$LOG_HOST" ]; then
+  render "$TEMPLATES/rsyslog-multiroom.conf" "$REND/rsyslog-multiroom.conf"
+fi
 
 install_file() { # install_file <mode> <source> <absolute path>
   local dest
@@ -115,6 +128,12 @@ install_file 644 "$REND/asound.conf" /etc/asound.conf
 install_file 644 "$REND/shairport-sync.conf" /etc/shairport-sync.conf
 install_file 644 "$REND/librespot.service" /etc/systemd/system/librespot.service
 install_file 644 "$REND/multiroom-update-check.timer" /etc/systemd/system/multiroom-update-check.timer
+if [ -n "$LOG_HOST" ]; then
+  install_file 644 "$REND/rsyslog-multiroom.conf" /etc/rsyslog.d/50-multiroom.conf
+else
+  # Our file only: an empty LOG_HOST turns the forward off.
+  rm -f "$(root_path /etc/rsyslog.d/50-multiroom.conf)"
+fi
 
 # Resolve the keyring against the repository root for source installs; the
 # package ships an absolute path.
@@ -191,6 +210,23 @@ fi
 
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   systemctl daemon-reload
+
+  # rsyslog must run on every boot so the maintenance boot's journal reaches
+  # the central receiver. The package depends on rsyslog; source installs get
+  # it from setup.sh.
+  if [ -n "$LOG_HOST" ]; then
+    if systemctl cat rsyslog.service >/dev/null 2>&1; then
+      systemctl enable rsyslog.service >/dev/null 2>&1 ||
+        say "warning: could not enable rsyslog.service"
+      systemctl restart rsyslog.service >/dev/null 2>&1 ||
+        say "warning: could not restart rsyslog.service"
+    else
+      say "warning: rsyslog is not installed; logs are not forwarded"
+    fi
+  elif systemctl is-active --quiet rsyslog.service; then
+    # Re-read the config after the drop-in was removed; leave it stopped.
+    systemctl restart rsyslog.service >/dev/null 2>&1 || true
+  fi
 
   for u in nqptp shairport-sync; do
     if systemctl cat "$u.service" >/dev/null 2>&1; then

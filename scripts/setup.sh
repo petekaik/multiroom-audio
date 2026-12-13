@@ -89,6 +89,13 @@ base() {
   sudo install -m 755 "$DIR/scripts/multiroom-update" /usr/local/bin/multiroom-update
   sudo install -m 755 "$DIR/scripts/wifi-to-keyfile.sh" /usr/local/bin/wifi-to-keyfile.sh
 
+  # The endpoint package depends on rsyslog; a source install installs it too,
+  # so multiroom-configure can forward the journal (LOG_HOST).
+  if [ ! -x /usr/sbin/rsyslogd ]; then
+    sudo apt-get update
+    sudo apt-get install -y --no-install-recommends rsyslog
+  fi
+
   sudo install -m 440 "$DIR/config/multiroom.sudoers" /etc/sudoers.d/multiroom
   sudo visudo -cf /etc/sudoers.d/multiroom
   sudo install -m 644 "$DIR/config/multiroom.tmpfiles" /etc/tmpfiles.d/multiroom.conf
@@ -107,7 +114,8 @@ base() {
   sudo install -d /usr/share/multiroom
   sudo install -m 644 "$DIR"/config/asound.conf "$DIR"/config/librespot.service \
     "$DIR"/config/shairport-sync.conf "$DIR"/config/multiroom-update-check.timer \
-    "$DIR"/config/endpoint.env.example /usr/share/multiroom/
+    "$DIR"/config/rsyslog-multiroom.conf "$DIR"/config/endpoint.env.example \
+    /usr/share/multiroom/
   sudo install -m 644 "$DIR/config/multiroom-archive.gpg" /usr/share/multiroom/
 
   if [ -n "$LIBRESPOT_BIN" ]; then

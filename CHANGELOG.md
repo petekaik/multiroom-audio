@@ -10,6 +10,12 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
   during the check, issue #6).
 
 ### Added
+- endpoints forward their journal to the central VictoriaLogs syslog receiver
+  (TCP 514) when `LOG_HOST` is set in `endpoint.env`, with an in-memory queue
+  that retries forever; `multiroom-update.service` now starts after `rsyslog`,
+  so a failed maintenance/update boot leaves a trace off the device instead of
+  only in the RAM journal. Source installs get the same drop-in from `setup.sh`.
+  (petekaik/ollama-workers#17)
 - CI: the shared Portfolio checks workflow runs on every pull request and on
   pushes to master (README shape, no private addresses or secrets in tracked text).
 - CI: a `pull_request` workflow runs ShellCheck over `scripts/` and the endpoint
