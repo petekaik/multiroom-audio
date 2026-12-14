@@ -223,9 +223,10 @@ if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
     else
       say "warning: rsyslog is not installed; logs are not forwarded"
     fi
-  elif systemctl is-active --quiet rsyslog.service; then
-    # Re-read the config after the drop-in was removed; leave it stopped.
-    systemctl restart rsyslog.service >/dev/null 2>&1 || true
+  elif systemctl cat rsyslog.service >/dev/null 2>&1; then
+    # No forward: rsyslog would only write local /var/log files. Turn it off;
+    # journald keeps the local journal.
+    systemctl disable --now rsyslog.service >/dev/null 2>&1 || true
   fi
 
   for u in nqptp shairport-sync; do

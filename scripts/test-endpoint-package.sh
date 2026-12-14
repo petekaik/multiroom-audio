@@ -107,6 +107,8 @@ grep -qx 'UPDATE_CHANNEL=off' "$root/etc/multiroom/update.env" ||
   fail "update.env was not rendered"
 grep -qxF '*.* @@logs.invalid:514' "$root/etc/rsyslog.d/50-multiroom.conf" ||
   fail "multiroom-configure did not render the rsyslog forward"
+grep -qxF '& stop' "$root/etc/rsyslog.d/50-multiroom.conf" ||
+  fail "the rsyslog forward does not stop local file logging"
 # shellcheck disable=SC2016 # a literal rsyslog directive
 grep -qxF '$ActionResumeRetryCount -1' "$root/etc/rsyslog.d/50-multiroom.conf" ||
   fail "the rsyslog forward does not retry forever"
