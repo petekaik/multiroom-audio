@@ -10,7 +10,7 @@ pid=$(systemctl show -p MainPID --value shairport-sync.service)
 [ "${pid:-0}" -gt 0 ] || exit 0
 # Give a fresh start time to announce.
 started=$(systemctl show -p ActiveEnterTimestampMonotonic --value shairport-sync.service)
-now=$(cut -d' ' -f1 /proc/uptime | cut -d. -f1)
+now=$(cut -d' ' -f1 "${UPTIME_FILE:-/proc/uptime}" | cut -d. -f1)
 [ $((now - ${started:-0} / 1000000)) -ge 300 ] || exit 0
 
 announced() { timeout 15 avahi-browse -pt "$1" 2>/dev/null | grep -q '^+;lo;'; }
