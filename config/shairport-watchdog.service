@@ -1,0 +1,6 @@
+[Unit]
+Description=Restart shairport-sync if it lost its AirPlay announcement
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/shairport-watchdog

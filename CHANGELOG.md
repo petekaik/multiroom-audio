@@ -5,6 +5,9 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 ## Unreleased
 
 ### Fixed
+- endpoints restart shairport-sync when its AirPlay announcement disappears
+  from avahi while it keeps running, so the speaker reappears in AirPlay within
+  about 6 minutes instead of staying hidden until the next reboot (#17).
 - multiroom-update: the nightly check fails, instead of logging "no updates
   pending", when apt fetched no lists from the multiroom repo (network down
   during the check, issue #6).

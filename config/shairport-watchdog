@@ -1,0 +1,24 @@
+#!/bin/sh
+# Restart shairport-sync when it is running but no longer announced in avahi.
+# shairport-sync can lose its AirPlay announcement (_airplay._tcp and _raop._tcp)
+# while the process keeps running; a restart fixes it (#17).
+# ponytail: checks the local avahi registration, not what clients see.
+set -u
+
+command -v avahi-browse >/dev/null 2>&1 || exit 0
+pid=$(systemctl show -p MainPID --value shairport-sync.service)
+[ "${pid:-0}" -gt 0 ] || exit 0
+# Give a fresh start time to announce.
+started=$(systemctl show -p ActiveEnterTimestampMonotonic --value shairport-sync.service)
+now=$(cut -d' ' -f1 /proc/uptime | cut -d. -f1)
+[ $((now - ${started:-0} / 1000000)) -ge 300 ] || exit 0
+
+announced() { avahi-browse -pt "$1" 2>/dev/null | grep -q '^+;lo;'; }
+ok() { announced _airplay._tcp && announced _raop._tcp; }
+ok && exit 0
+# Ride out a short avahi blip before acting.
+sleep 60
+ok && exit 0
+
+logger -t shairport-watchdog "shairport-sync is not announced in avahi, restarting"
+systemctl restart shairport-sync.service
