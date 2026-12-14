@@ -38,6 +38,8 @@ if command -v dpkg-deb >/dev/null 2>&1; then
   done
   [ "$(cat "$ctrl/conffiles")" = /etc/sudoers.d/multiroom ] ||
     fail "conffiles must contain only /etc/sudoers.d/multiroom"
+  grep -Eq '^Depends:.*rsyslog' "$ctrl/control" ||
+    fail "multiroom-endpoint does not depend on rsyslog"
 
   root=$tmp/pkg
   mkdir -p "$root"
@@ -57,17 +59,27 @@ if command -v dpkg-deb >/dev/null 2>&1; then
   expect_file "$root" 440 /etc/sudoers.d/multiroom
   expect_file "$root" 644 /etc/tmpfiles.d/multiroom.conf
   for t in asound.conf librespot.service shairport-sync.conf \
-    multiroom-update-check.timer endpoint.env.example multiroom-archive.gpg; do
+    multiroom-update-check.timer rsyslog-multiroom.conf endpoint.env.example \
+    multiroom-archive.gpg; do
     expect_file "$root" 644 "/usr/share/multiroom/$t"
   done
 else
   echo "test-endpoint-package: dpkg-deb not found; skipping package layout checks" >&2
 fi
 
+# The log forward: a template that sends everything to port 514 over TCP (@@),
+# shipped by make-deb.sh's staging (asserted above) and installed by setup.sh.
+grep -Eq '^\*\.\* @@@LOG_HOST@:514$' "$DIR/config/rsyslog-multiroom.conf" ||
+  fail "rsyslog-multiroom.conf does not forward to port 514 over TCP"
+for f in scripts/build-endpoint-deb.sh scripts/setup.sh; do
+  grep -q 'rsyslog-multiroom.conf' "$DIR/$f" ||
+    fail "$f does not install rsyslog-multiroom.conf"
+done
+
 # Render test: no root, no systemd, no amixer.
 root=$tmp/render
 mkdir -p "$root/etc/multiroom" "$root/etc/apt/sources.list.d"
-printf 'DAC_CARD=TestDAC\nDAC_MIXER=Speaker\nDAC_VOLUME=70\nUPDATE_CHANNEL=off\n' \
+printf 'DAC_CARD=TestDAC\nDAC_MIXER=Speaker\nDAC_VOLUME=70\nUPDATE_CHANNEL=off\nLOG_HOST=logs.invalid\n' \
   >"$root/etc/multiroom/endpoint.env"
 # The install instructions add this by hand; `off` must not delete it.
 printf 'Types: deb\n' >"$root/etc/apt/sources.list.d/multiroom.sources"
@@ -93,6 +105,13 @@ grep -q 'card TestDAC' "$root/etc/asound.conf" ||
   fail "asound.conf lacks the DAC card"
 grep -qx 'UPDATE_CHANNEL=off' "$root/etc/multiroom/update.env" ||
   fail "update.env was not rendered"
+grep -qxF '*.* @@logs.invalid:514' "$root/etc/rsyslog.d/50-multiroom.conf" ||
+  fail "multiroom-configure did not render the rsyslog forward"
+grep -qxF '& stop' "$root/etc/rsyslog.d/50-multiroom.conf" ||
+  fail "the rsyslog forward does not stop local file logging"
+# shellcheck disable=SC2016 # a literal rsyslog directive
+grep -qxF '$ActionResumeRetryCount -1' "$root/etc/rsyslog.d/50-multiroom.conf" ||
+  fail "the rsyslog forward does not retry forever"
 grep -qx 'Types: deb' "$root/etc/apt/sources.list.d/multiroom.sources" ||
   fail "UPDATE_CHANNEL=off removed a hand-written apt source"
 [ ! -e "$root/etc/multiroom/apt-source-managed" ] ||
@@ -108,6 +127,8 @@ grep -qx 'Suites: stable' "$root/etc/apt/sources.list.d/multiroom.sources" ||
   fail "stable channel did not write the apt source"
 [ -f "$root/etc/multiroom/apt-source-managed" ] ||
   fail "stable channel did not mark the apt source as managed"
+[ ! -e "$root/etc/rsyslog.d/50-multiroom.conf" ] ||
+  fail "an empty LOG_HOST did not remove the rsyslog forward"
 
 run_configure "$root/etc/multiroom/endpoint.env"
 [ ! -e "$root/etc/apt/sources.list.d/multiroom.sources" ] ||

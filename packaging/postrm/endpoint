@@ -9,6 +9,7 @@ case "${1:-}" in
       /etc/shairport-sync.conf \
       /etc/systemd/system/librespot.service \
       /etc/systemd/system/multiroom-update-check.timer \
+      /etc/rsyslog.d/50-multiroom.conf \
       /etc/multiroom/update.env \
       /etc/multiroom/endpoint.env \
       /etc/apt/sources.list.d/multiroom.sources \

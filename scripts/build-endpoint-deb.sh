@@ -44,12 +44,14 @@ done
 stage_file 440 "$here/config/multiroom.sudoers" /etc/sudoers.d/multiroom
 stage_file 644 "$here/config/multiroom.tmpfiles" /etc/tmpfiles.d/multiroom.conf
 
-# Templates and the public apt key.
-for t in asound.conf librespot.service shairport-sync.conf multiroom-update-check.timer; do
+# Templates and the public apt key. rsyslog-multiroom.conf is rendered by
+# multiroom-configure into /etc/rsyslog.d/ when LOG_HOST is set.
+for t in asound.conf librespot.service shairport-sync.conf multiroom-update-check.timer \
+  rsyslog-multiroom.conf; do
   stage_file 644 "$here/config/$t" "/usr/share/multiroom/$t"
 done
 stage_file 644 "$here/config/endpoint.env.example" /usr/share/multiroom/endpoint.env.example
 stage_file 644 "$here/config/multiroom-archive.gpg" /usr/share/multiroom/multiroom-archive.gpg
 
-deps='multiroom-librespot, multiroom-shairport-sync, multiroom-nqptp, avahi-daemon, alsa-utils, sudo, util-linux, curl'
+deps='multiroom-librespot, multiroom-shairport-sync, multiroom-nqptp, avahi-daemon, alsa-utils, sudo, util-linux, curl, rsyslog'
 bash "$here/packaging/make-deb.sh" endpoint "$ver" "$stage" "$deps" "$out"

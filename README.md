@@ -201,6 +201,7 @@ empty to use its default.
 | `UPDATE_CHANNEL` | `off` | Update channel: `off`, `stable` or `canary`; see [`docs/device-updates.md`](docs/device-updates.md) |
 | `UPDATE_WINDOW_HOUR` | `3` | Local hour (0-23) of the daily update check |
 | `AUTO_OS_UPDATES` | `yes` | Also apply Raspberry Pi OS packages, not only `multiroom-*` |
+| `LOG_HOST` | empty (off) | Forward the journal to this syslog receiver over TCP port 514; empty removes the forward |
 | `APT_REPO_URL` | the project repository | Signed apt repository URL |
 | `APT_KEYRING` | `/usr/share/multiroom/multiroom-archive.gpg` | Repository public keyring |
 | `LIBRESPOT_VERSION` | `0.8.0` | Source builds only; the package ignores it |
@@ -216,8 +217,10 @@ It writes `/etc/asound.conf`, `/etc/shairport-sync.conf`,
 `/etc/systemd/system/librespot.service`, the update timer and
 `/etc/multiroom/update.env`; applies the DAC volume; creates the `librespot`
 user and cache; optionally runs `boot-trim.sh` and `zero-tuning.sh`; and
-enables/restarts the audio units. It never enables the read-only root. Re-run
-it after every change to `endpoint.env`; it is idempotent.
+enables/restarts the audio units. With `LOG_HOST` set it also writes
+`/etc/rsyslog.d/50-multiroom.conf` and enables `rsyslog`; an empty value
+removes the drop-in. It never enables the read-only root. Re-run it after
+every change to `endpoint.env`; it is idempotent.
 
 Set `UPDATE_CHANNEL=stable` or `canary` if you want the device-side update
 agent. `multiroom-configure` then installs the apt source and keyring and
@@ -366,7 +369,8 @@ at reboot. Verified on a Zero W: the endpoint was playing Spotify, the plug was 
 chimed and was connectable again. Boot time is unchanged.
 
 What this means in practice:
-- The Spotify login cache (`/var/cache/librespot`), logs and anything else written at runtime are lost at every reboot.
+- The Spotify login cache (`/var/cache/librespot`), local logs and anything else written at runtime are lost at every reboot.
+  With `LOG_HOST` set, the journal is also forwarded to the central syslog, so those lines survive the reboot.
   Playback does not resume after a power cut; re-select the device in the app.
 - The DAC volume, WiFi profile and installed software live on the SD card and survive.
 - `systemd-remount-fs` logs a failure at boot; this is harmless with an overlay root.
@@ -429,6 +433,10 @@ maintenance boot and health-checks the endpoint before putting the overlay
 back. The agent also upgrades `multiroom-endpoint`. The default is `off`. See
 [`docs/device-updates.md`](docs/device-updates.md) for the flow, the files
 under `/boot/firmware`, and the rollback limits.
+
+With `LOG_HOST` set, the maintenance boot's journal is forwarded to the
+central syslog receiver, so a failed update can be read from another machine
+even though that boot's own journal is lost at reboot.
 
 ### Development source updates
 

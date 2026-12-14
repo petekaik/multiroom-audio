@@ -1,7 +1,9 @@
 [Unit]
 Description=Apply pending multiroom-audio updates (writable maintenance boot)
-Wants=network-online.target
-After=network-online.target
+Wants=network-online.target rsyslog.service
+# rsyslog forwards the maintenance boot's journal to the central receiver, so
+# start it first and leave a trace of a failed apply.
+After=network-online.target rsyslog.service
 ConditionPathExists=/boot/firmware/multiroom-update-pending
 
 [Service]
