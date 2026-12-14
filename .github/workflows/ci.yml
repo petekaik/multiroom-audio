@@ -14,8 +14,9 @@ jobs:
       - name: ShellCheck
         # SC2015: the scripts use `test && test || die` and `cmd && cmd || true` on
         # purpose; ShellCheck 0.9 on this runner flags them, 0.10+ does not.
-        run: shellcheck -x --source-path=SCRIPTDIR -e SC2015 scripts/*
+        run: shellcheck -x --source-path=SCRIPTDIR -e SC2015 scripts/* config/shairport-watchdog
       - name: Test the endpoint package and pin bumping
         run: |
           bash scripts/test-endpoint-package.sh
+          bash scripts/test-shairport-watchdog.sh
           bash scripts/test-bump-pins.sh

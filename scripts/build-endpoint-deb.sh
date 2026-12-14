@@ -23,7 +23,7 @@ stage_file() {
 }
 
 # Helper scripts. The paths are the ones the units and setup.sh already call.
-for s in audio-claim ready-chime chime-gate boot-trim.sh zero-tuning.sh net-backend.sh librespot-watchdog; do
+for s in audio-claim ready-chime chime-gate boot-trim.sh zero-tuning.sh net-backend.sh librespot-watchdog shairport-watchdog; do
   stage_file 755 "$here/config/$s" "/usr/local/bin/$s"
 done
 for s in multiroom-update readonly-root.sh wifi-to-keyfile.sh multiroom-configure; do
@@ -37,7 +37,7 @@ stage_file 644 "$here/config/fail.wav" /usr/local/share/multiroom/fail.wav
 # Static units. librespot.service, the update timer, /etc/asound.conf and
 # /etc/shairport-sync.conf are per-device templates, rendered by
 # multiroom-configure.
-for u in ready-chime.service multiroom-update.service multiroom-update-check.service librespot-watchdog.service librespot-watchdog.timer; do
+for u in ready-chime.service multiroom-update.service multiroom-update-check.service librespot-watchdog.service librespot-watchdog.timer shairport-watchdog.service shairport-watchdog.timer; do
   stage_file 644 "$here/config/$u" "/etc/systemd/system/$u"
 done
 
@@ -53,5 +53,5 @@ done
 stage_file 644 "$here/config/endpoint.env.example" /usr/share/multiroom/endpoint.env.example
 stage_file 644 "$here/config/multiroom-archive.gpg" /usr/share/multiroom/multiroom-archive.gpg
 
-deps='multiroom-librespot, multiroom-shairport-sync, multiroom-nqptp, avahi-daemon, alsa-utils, sudo, util-linux, curl, rsyslog'
+deps='multiroom-librespot, multiroom-shairport-sync, multiroom-nqptp, avahi-daemon, avahi-utils, alsa-utils, sudo, util-linux, curl, rsyslog'
 bash "$here/packaging/make-deb.sh" endpoint "$ver" "$stage" "$deps" "$out"

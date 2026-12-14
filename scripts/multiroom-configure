@@ -244,6 +244,9 @@ if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
     systemctl restart librespot.service >/dev/null 2>&1 || true
     systemctl enable --now librespot-watchdog.timer >/dev/null 2>&1 || true
   fi
+  if systemctl cat shairport-sync.service >/dev/null 2>&1; then
+    systemctl enable --now shairport-watchdog.timer >/dev/null 2>&1 || true
+  fi
   if systemctl cat ready-chime.service >/dev/null 2>&1; then
     systemctl enable ready-chime.service >/dev/null 2>&1 || true
   fi
