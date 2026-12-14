@@ -13,7 +13,7 @@ started=$(systemctl show -p ActiveEnterTimestampMonotonic --value shairport-sync
 now=$(cut -d' ' -f1 /proc/uptime | cut -d. -f1)
 [ $((now - ${started:-0} / 1000000)) -ge 300 ] || exit 0
 
-announced() { avahi-browse -pt "$1" 2>/dev/null | grep -q '^+;lo;'; }
+announced() { timeout 15 avahi-browse -pt "$1" 2>/dev/null | grep -q '^+;lo;'; }
 ok() { announced _airplay._tcp && announced _raop._tcp; }
 ok && exit 0
 # Ride out a short avahi blip before acting.

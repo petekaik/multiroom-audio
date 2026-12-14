@@ -53,5 +53,5 @@ done
 stage_file 644 "$here/config/endpoint.env.example" /usr/share/multiroom/endpoint.env.example
 stage_file 644 "$here/config/multiroom-archive.gpg" /usr/share/multiroom/multiroom-archive.gpg
 
-deps='multiroom-librespot, multiroom-shairport-sync, multiroom-nqptp, avahi-daemon, alsa-utils, sudo, util-linux, curl, rsyslog'
+deps='multiroom-librespot, multiroom-shairport-sync, multiroom-nqptp, avahi-daemon, avahi-utils, alsa-utils, sudo, util-linux, curl, rsyslog'
 bash "$here/packaging/make-deb.sh" endpoint "$ver" "$stage" "$deps" "$out"
