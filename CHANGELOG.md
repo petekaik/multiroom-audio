@@ -13,6 +13,7 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
   during the check, issue #6).
 
 ### Added
+- `CLAUDE.md`: pointers, tests and release rules for coding agents.
 - endpoints forward their journal to the central VictoriaLogs syslog receiver
   (TCP 514) when `LOG_HOST` is set in `endpoint.env`, with an in-memory queue
   that retries forever; `multiroom-update.service` now starts after `rsyslog`,
