@@ -29,6 +29,9 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
   package and pin-bump tests.
 
 ### Changed
+- shairport-sync 5.6.3 → 5.9: upstream security fixes, a fix for AirPlay sessions that
+  dropped now and then, and artwork and remote control on nearby Apple devices. If a
+  speaker is already in Apple Home, remove it and add it again (#15).
 - librespot: the security audit now covers only the crates the armhf build ships
   (`cargo tree -e normal` with the build's own feature list), and those crates get
   semver-compatible security updates before the build. Issue #1 lists only findings
